@@ -1,0 +1,14 @@
+*
+!ultrafinance-kit
+!Ultrafinance-routing-service
+!ultrafinance-vendoring-service
+!ultrafinance-wallet-service
+**/.env
+**/.env.*
+!**/.env.example
+**/bin
+**/.git
+**/*.test
+ultrafinance-wallet-service/wallet
+ultrafinance-wallet-service/walletsmoke
+ultrafinance-vendoring-service/vendoring

@@ -1,0 +1,148 @@
+// Helpers every handler shares. NewErrorMapper says which HTTP status each known error becomes, including the
+// ledger's refusals (402 when a balance would go below zero, 409 for a reused key, 423 for a frozen account,
+// 403 for staff-only postings and 422 for anything else it refuses). Bind reads and checks a JSON body, RetryKey reads the required Idempotency-Key header, ParamID reads an id from the URL, and PageOf reads the limit and after query parameters.
+// NewList builds a list reply from one row more than the page size: the extra row is dropped and the id of the
+// last row kept becomes the cursor for the next page.
+
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/fees"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
+)
+
+// These are the query parameter names and limits used when paging through a list.
+const (
+	limitParam   = "limit"
+	afterParam   = "after"
+	DefaultLimit = 50
+	MaxLimit     = 200
+)
+
+// These are the error codes sent when the ledger refuses a posting.
+const (
+	CodeInsufficientFunds = "insufficient_funds"
+	CodeAccountFrozen     = "account_frozen"
+	CodeFeeUnavailable    = "fee_estimate_unavailable"
+)
+
+// List is the reply shape for every paged list: the items and the cursor for the next page, if any.
+type List[T any] struct {
+	Items []T    `json:"items"`
+	Next  string `json:"next,omitempty"`
+}
+
+// NewErrorMapper sets up which HTTP status and error code each known error turns into.
+func NewErrorMapper() *httperror.Mapper {
+	m := httperror.NewMapper()
+	m.Register(auth.ErrUnauthenticated, http.StatusUnauthorized, httperror.CodeUnauthorized)
+	m.Register(auth.ErrForbidden, http.StatusForbidden, httperror.CodeForbidden)
+	m.Register(store.ErrNotFound, http.StatusNotFound, httperror.CodeNotFound)
+	m.Register(store.ErrConflict, http.StatusConflict, httperror.CodeConflict)
+	m.Register(store.ErrInvalid, http.StatusUnprocessableEntity, httperror.CodeUnprocessable)
+	m.Register(ledger.ErrInsufficientFunds, http.StatusPaymentRequired, CodeInsufficientFunds)
+	m.Register(ledger.ErrKeyReused, http.StatusConflict, httperror.CodeConflict)
+	m.Register(ledger.ErrAccountNotOpen, http.StatusLocked, CodeAccountFrozen)
+	m.Register(ledger.ErrStaffOnly, http.StatusForbidden, httperror.CodeForbidden)
+	m.Register(ledger.ErrRefused, http.StatusUnprocessableEntity, httperror.CodeUnprocessable)
+	m.Register(fees.ErrEstimateUnavailable, http.StatusServiceUnavailable, CodeFeeUnavailable)
+	return m
+}
+
+// Bind reads the JSON body into v and checks its binding rules, returning a bad request error if either fails.
+func Bind(c *gin.Context, v any) error {
+	if err := c.ShouldBindJSON(v); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return httperror.New(http.StatusRequestEntityTooLarge, "payload_too_large", "request body too large")
+		}
+		return httperror.BadRequest("invalid request body: " + err.Error())
+	}
+	return nil
+}
+
+// IdempotencyHeader is the header that carries a write's retry key.
+const IdempotencyHeader = "Idempotency-Key"
+
+// maxRetryKey is the longest retry key a write accepts.
+const maxRetryKey = 255
+
+// RetryKey reads the required Idempotency-Key header, trimmed, and refuses one that is missing or over 255 characters.
+func RetryKey(c *gin.Context) (string, error) {
+	key := strings.TrimSpace(c.GetHeader(IdempotencyHeader))
+	if key == "" || len(key) > maxRetryKey {
+		return "", httperror.BadRequest("Idempotency-Key header is required and at most 255 characters")
+	}
+	return key, nil
+}
+
+// ParamID reads a UUID from the URL and returns a not found error when it is not one.
+func ParamID(c *gin.Context, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(c.Param(name))
+	if err != nil {
+		return uuid.Nil, httperror.NotFound("not found")
+	}
+	return id, nil
+}
+
+// ParamAppID reads a business id from the app_id URL parameter and returns a not found error when it is not one.
+func ParamAppID(c *gin.Context) (int, error) {
+	appID, err := strconv.Atoi(c.Param("app_id"))
+	if err != nil || appID < 1 {
+		return 0, httperror.NotFound("not found")
+	}
+	return appID, nil
+}
+
+// PageOf reads the limit and after query parameters into a page request.
+func PageOf(c *gin.Context) (store.Page, error) {
+	page := store.Page{Limit: DefaultLimit}
+	if raw := c.Query(limitParam); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > MaxLimit {
+			return page, httperror.BadRequest("limit must be between 1 and " + strconv.Itoa(MaxLimit))
+		}
+		page.Limit = n
+	}
+	if raw := c.Query(afterParam); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			return page, httperror.BadRequest("after must be an id returned as next")
+		}
+		page.After = id
+	}
+	return page, nil
+}
+
+// NewList builds a list reply from rows fetched with one extra row, using id to name the cursor row.
+func NewList[R, T any](rows []R, page store.Page, id func(R) uuid.UUID, convert func(R) T) List[T] {
+	next := ""
+	if len(rows) > page.Limit {
+		rows = rows[:page.Limit]
+		next = id(rows[len(rows)-1]).String()
+	}
+	items := make([]T, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, convert(row))
+	}
+	return List[T]{Items: items, Next: next}
+}
+
+// CreatedStatus returns 201 when a write made something new and 200 when a retry found it already there.
+func CreatedStatus(created bool) int {
+	if created {
+		return http.StatusCreated
+	}
+	return http.StatusOK
+}

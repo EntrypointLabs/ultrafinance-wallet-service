@@ -1,0 +1,205 @@
+// Request bodies and reply shapes for the staff ledger routes and the business statement routes. Amounts are
+// strings of whole base units; ids are UUIDs; times are RFC 3339.
+
+package staffledger
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
+)
+
+// statusRequest asks to freeze, unfreeze or close one ledger account.
+type statusRequest struct {
+	Status string `json:"status" binding:"required,oneof=open frozen closed"`
+	Reason string `json:"reason" binding:"required,max=500"`
+}
+
+// reasonRequest carries the reason code a staff-only posting must give.
+type reasonRequest struct {
+	ReasonCode string `json:"reason_code" binding:"required,max=100"`
+}
+
+// retryRequest asks for another attempt at a failed unattributed return; attempt is the number of the new attempt, starting at 2.
+type retryRequest struct {
+	Attempt    int    `json:"attempt" binding:"required,min=2,max=100"`
+	ReasonCode string `json:"reason_code" binding:"required,max=100"`
+}
+
+// retryView is the return movement a retry made or found.
+type retryView struct {
+	MovementID uuid.UUID `json:"movement_id"`
+	Attempt    int       `json:"attempt"`
+	Status     string    `json:"status"`
+}
+
+// EquityInput records UltraFinance putting its own coins into one of its wallets.
+type EquityInput struct {
+	PlatformWalletID uuid.UUID    `json:"platform_wallet_id" binding:"required"`
+	AssetID          int          `json:"asset_id" binding:"required"`
+	Amount           model.Amount `json:"amount" binding:"required"`
+	ReasonCode       string       `json:"reason_code" binding:"required,max=100"`
+	ExternalRef      string       `json:"external_ref" binding:"max=200"`
+}
+
+// WithdrawalInput records UltraFinance taking its own money out of a reserve, from its equity or its revenue.
+type WithdrawalInput struct {
+	PlatformWalletID uuid.UUID    `json:"platform_wallet_id" binding:"required"`
+	AssetID          int          `json:"asset_id" binding:"required"`
+	Amount           model.Amount `json:"amount" binding:"required"`
+	Source           string       `json:"source" binding:"required,oneof=equity revenue"`
+	ReasonCode       string       `json:"reason_code" binding:"required,max=100"`
+	ExternalRef      string       `json:"external_ref" binding:"required,max=200"`
+}
+
+// ResolveInput settles a reconciliation mismatch.
+type ResolveInput struct {
+	ReasonCode string `json:"reason_code" binding:"required,max=100"`
+	Note       string `json:"note" binding:"required,max=1000"`
+}
+
+// runRequest asks for a reconciliation run now.
+type runRequest struct {
+	Scope    string `json:"scope" binding:"required,oneof=all chain wallet app"`
+	ScopeRef string `json:"scope_ref" binding:"max=100"`
+}
+
+// periodRequest opens an accounting period.
+type periodRequest struct {
+	StartsAt time.Time `json:"starts_at" binding:"required"`
+	EndsAt   time.Time `json:"ends_at" binding:"required"`
+}
+
+// postedView is the reply to a staff posting: the ledger transaction it made or found.
+type postedView struct {
+	TransactionID uuid.UUID `json:"transaction_id"`
+}
+
+// accountView is one ledger account as staff see it.
+type accountView struct {
+	ID        uuid.UUID `json:"id"`
+	Kind      string    `json:"kind"`
+	Unit      string    `json:"unit"`
+	AppID     *int      `json:"app_id,omitempty"`
+	Status    string    `json:"status"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// resultView is one reconciliation result.
+type resultView struct {
+	ID                      uuid.UUID    `json:"id"`
+	RunID                   uuid.UUID    `json:"run_id"`
+	LedgerAccountID         uuid.UUID    `json:"ledger_account_id"`
+	ChainID                 string       `json:"chain_id"`
+	Address                 string       `json:"address"`
+	AssetID                 int          `json:"asset_id"`
+	BlockNumber             int64        `json:"block_number"`
+	LedgerBalance           model.Amount `json:"ledger_balance"`
+	OnchainBalance          model.Amount `json:"onchain_balance"`
+	Status                  string       `json:"status"`
+	ResolutionTransactionID *uuid.UUID   `json:"resolution_transaction_id,omitempty"`
+	Note                    *string      `json:"note,omitempty"`
+	CreatedAt               time.Time    `json:"created_at"`
+}
+
+// runView is one reconciliation run and the holdings it left for the next run.
+type runView struct {
+	ID         uuid.UUID  `json:"id"`
+	Scope      string     `json:"scope"`
+	ScopeRef   *string    `json:"scope_ref,omitempty"`
+	Status     string     `json:"status"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Skipped    []skipView `json:"skipped"`
+}
+
+// skipView is one holding a run did not compare, and why; a skip is not a mismatch.
+type skipView struct {
+	LedgerAccountID uuid.UUID `json:"ledger_account_id"`
+	Reason          string    `json:"reason"`
+}
+
+// periodView is one accounting period.
+type periodView struct {
+	ID       int        `json:"id"`
+	StartsAt time.Time  `json:"starts_at"`
+	EndsAt   time.Time  `json:"ends_at"`
+	Status   string     `json:"status"`
+	ClosedAt *time.Time `json:"closed_at,omitempty"`
+}
+
+// treasuryView is a business's money per unit: spendable treasury, fee revenue, and what is held for payouts.
+type treasuryView struct {
+	Unit           string       `json:"unit"`
+	Treasury       model.Amount `json:"treasury"`
+	FeeRevenue     model.Amount `json:"fee_revenue"`
+	HeldForPayouts model.Amount `json:"held_for_payouts"`
+}
+
+// treasuryReply lists a business's balances per unit.
+type treasuryReply struct {
+	Balances []treasuryView `json:"balances"`
+}
+
+// entryView is one ledger entry on a business's own account.
+type entryView struct {
+	Seq           int64        `json:"seq"`
+	TransactionID uuid.UUID    `json:"transaction_id"`
+	AccountID     uuid.UUID    `json:"account_id"`
+	Unit          string       `json:"unit"`
+	Direction     string       `json:"direction"`
+	Amount        model.Amount `json:"amount"`
+	BalanceAfter  model.Amount `json:"balance_after"`
+	EffectiveAt   time.Time    `json:"effective_at"`
+}
+
+// transactionView is one ledger transaction of a business with its entries on the business's own accounts.
+type transactionView struct {
+	ID          uuid.UUID   `json:"id"`
+	Kind        string      `json:"kind"`
+	CustomerID  *uuid.UUID  `json:"customer_id,omitempty"`
+	MovementID  *uuid.UUID  `json:"movement_id,omitempty"`
+	PayoutID    *uuid.UUID  `json:"payout_id,omitempty"`
+	ExternalRef *string     `json:"external_ref,omitempty"`
+	EffectiveAt time.Time   `json:"effective_at"`
+	Entries     []entryView `json:"entries"`
+}
+
+// toEntryView turns an entry row into its reply shape.
+func toEntryView(e model.LedgerEntry) entryView {
+	return entryView{
+		Seq: e.Seq, TransactionID: e.LedgerTransactionID, AccountID: e.LedgerAccountID, Unit: e.Unit,
+		Direction: e.Direction, Amount: e.Amount, BalanceAfter: e.BalanceAfter, EffectiveAt: e.EffectiveAt,
+	}
+}
+
+// toResultView turns a reconciliation result row into its reply shape.
+func toResultView(r model.ReconciliationResult) resultView {
+	return resultView{
+		ID: r.ID, RunID: r.ReconciliationRunID, LedgerAccountID: r.LedgerAccountID, ChainID: r.ChainID,
+		Address: r.Address, AssetID: r.AssetID, BlockNumber: r.BlockNumber, LedgerBalance: r.LedgerBalance,
+		OnchainBalance: r.OnchainBalance, Status: r.Status, ResolutionTransactionID: r.ResolutionTransactionID,
+		Note: r.Note, CreatedAt: r.CreatedAt,
+	}
+}
+
+// toRunView turns a reconciliation run row and its skips into its reply shape.
+func toRunView(r model.ReconciliationRun, skips []model.ReconciliationSkip) runView {
+	out := runView{ID: r.ID, Scope: r.Scope, ScopeRef: r.ScopeRef, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Skipped: []skipView{}}
+	for _, s := range skips {
+		out.Skipped = append(out.Skipped, skipView{LedgerAccountID: s.LedgerAccountID, Reason: s.Reason})
+	}
+	return out
+}
+
+// toPeriodView turns an accounting period row into its reply shape.
+func toPeriodView(p model.AccountingPeriod) periodView {
+	return periodView{ID: p.ID, StartsAt: p.StartsAt, EndsAt: p.EndsAt, Status: p.Status, ClosedAt: p.ClosedAt}
+}
+
+// toAccountView turns a ledger account row into its reply shape.
+func toAccountView(a model.LedgerAccount) accountView {
+	return accountView{ID: a.ID, Kind: a.Kind, Unit: a.Unit, AppID: a.AppID, Status: a.Status, UpdatedAt: a.UpdatedAt}
+}

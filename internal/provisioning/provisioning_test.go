@@ -1,0 +1,503 @@
+// Tests for deposit addresses and customer onboarding against a real Postgres 18 as the uf_app role, with fake
+// Privy, allowlist and signer services. They check that repeats and crashes never make a second wallet, that a
+// lost or replayed Privy answer is retried safely, that refusals stop further calls, that parallel calls and five
+// replicas for one customer end with one wallet, one account per venue and one outside call per thing, on Hyperliquid
+// and on the Solana venues alike, and that the SOL float only tops a wallet up to the configured amount.
+
+package provisioning
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	kitkey "github.com/EntrypointLabs/ultrafinance-kit/apikey"
+	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	sol "github.com/gagliardetto/solana-go"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/providercall"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/privy"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/solana"
+)
+
+// system is the audit actor the service-level tests act as.
+var system = audit.Actor{Type: audit.ActorSystem}
+
+// fakePrivy keeps wallets by external id and can fail the next create in a chosen way.
+type fakePrivy struct {
+	mu       sync.Mutex
+	byExt    map[string]privy.Wallet
+	creates  int
+	keys     []string
+	failNext error
+	lostNext bool
+	policies map[string][]string
+}
+
+// newFakePrivy returns an empty fake Privy.
+func newFakePrivy() *fakePrivy {
+	return &fakePrivy{byExt: map[string]privy.Wallet{}, policies: map[string][]string{}}
+}
+
+// CreateWallet makes a wallet for a new external id, failing or losing the answer when told to.
+func (f *fakePrivy) CreateWallet(_ context.Context, key string, req privy.CreateWalletRequest) (*privy.Wallet, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keys = append(f.keys, key)
+	if err := f.failNext; err != nil {
+		f.failNext = nil
+		return nil, err
+	}
+	w, ok := f.byExt[req.ExternalID]
+	if !ok {
+		f.creates++
+		w = privy.Wallet{ID: fmt.Sprintf("wallet-%d", f.creates), ChainType: req.ChainType, ExternalID: req.ExternalID, Address: fakeAddress(req.ChainType, f.creates)}
+		f.byExt[req.ExternalID] = w
+		f.policies[req.ExternalID] = req.PolicyIDs
+	}
+	if f.lostNext {
+		f.lostNext = false
+		return nil, errors.New("connection reset")
+	}
+	return &w, nil
+}
+
+// FindWalletByExternalID returns the wallet with that external id or Privy's not found error.
+func (f *fakePrivy) FindWalletByExternalID(_ context.Context, _ privy.ChainType, externalID string) (*privy.Wallet, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w, ok := f.byExt[externalID]
+	if !ok {
+		return nil, privy.ErrNotFound
+	}
+	return &w, nil
+}
+
+// fakeAddress returns a mixed-case EVM address or a real Solana public key for wallet number n.
+func fakeAddress(t privy.ChainType, n int) string {
+	if t == privy.ChainSolana {
+		var key [32]byte
+		key[0], key[31] = 7, byte(n)
+		return sol.PublicKeyFromBytes(key[:]).String()
+	}
+	return fmt.Sprintf("0xABCDEF%034d", n)
+}
+
+// fakeAllow counts allowlist additions by address.
+type fakeAllow struct {
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+// AllowRecipient records one allowlist addition.
+func (f *fakeAllow) AllowRecipient(_ context.Context, _, address string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls[address]++
+	return nil
+}
+
+// fixture holds one test database, its fakes and the service under test.
+type fixture struct {
+	d           testdb.DB
+	app         model.App
+	privy       *fakePrivy
+	allow       *fakeAllow
+	solanaAllow *fakeAllow
+	svc         *Service
+}
+
+// newFixture seeds chains and an app and builds the service as the uf_app role.
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	d := testdb.New(t)
+	testdb.Seed(t, d.Admin)
+	f := fixture{
+		d: d, app: testdb.App(t, d.Admin), privy: newFakePrivy(),
+		allow: &fakeAllow{calls: map[string]int{}}, solanaAllow: &fakeAllow{calls: map[string]int{}},
+	}
+	f.svc = f.replica()
+	t.Cleanup(func() { testdb.LedgerBalanced(t, d) })
+	return f
+}
+
+// replica builds another service over the fixture's database and fakes, as a second replica would.
+func (f fixture) replica() *Service {
+	return NewService(f.d.App.DB, f.privy, f.allow, Options{
+		CustomerWalletPolicyID:       "policy-customer",
+		CustomerSolanaWalletPolicyID: "policy-customer-solana",
+		DepositChains:                []string{testdb.ChainBase, testdb.ChainSolana},
+	}).WithSolanaTill(f.solanaAllow)
+}
+
+// TestDepositAddressesMadeOnce checks one address per chain is made once and EVM addresses are stored lowercase.
+func TestDepositAddressesMadeOnce(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	first, err := f.svc.CreateDepositAddresses(ctx, f.app.AppID, system)
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	require.Equal(t, strings.ToLower(first[0].Address), first[0].Address)
+	_, err = sol.PublicKeyFromBase58(first[1].Address)
+	require.NoError(t, err)
+	again, err := f.svc.CreateDepositAddresses(ctx, f.app.AppID, system)
+	require.NoError(t, err)
+	require.Equal(t, first[0].ID, again[0].ID)
+	require.Equal(t, 2, f.privy.creates)
+	_, err = f.svc.DepositAddress(ctx, f.app.AppID, testdb.ChainHyperCore, system)
+	require.ErrorIs(t, err, ErrChainNotAllowed)
+}
+
+// TestLostAnswerDoesNotMakeSecondWallet checks a wallet made at Privy whose answer was lost is found, not made again.
+func TestLostAnswerDoesNotMakeSecondWallet(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.privy.lostNext = true
+	_, err := f.svc.DepositAddress(ctx, f.app.AppID, testdb.ChainBase, system)
+	require.Error(t, err)
+	row, err := f.svc.DepositAddress(ctx, f.app.AppID, testdb.ChainBase, system)
+	require.NoError(t, err)
+	require.Equal(t, "wallet-1", row.PrivyWalletID)
+	require.Equal(t, 1, f.privy.creates)
+}
+
+// TestReplayedServerErrorRetriesWithNewKey checks a Privy 5xx is retried with a fresh key and still makes one wallet.
+func TestReplayedServerErrorRetriesWithNewKey(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.privy.failNext = &privy.APIError{StatusCode: http.StatusBadGateway}
+	_, err := f.svc.DepositAddress(ctx, f.app.AppID, testdb.ChainBase, system)
+	require.Error(t, err)
+	_, err = f.svc.DepositAddress(ctx, f.app.AppID, testdb.ChainBase, system)
+	require.NoError(t, err)
+	require.Len(t, f.privy.keys, 2)
+	require.NotEqual(t, f.privy.keys[0], f.privy.keys[1])
+	require.Equal(t, 1, f.privy.creates)
+}
+
+// TestRefusalStopsFurtherCalls checks a Privy refusal is recorded and not sent again.
+func TestRefusalStopsFurtherCalls(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.privy.failNext = &privy.APIError{StatusCode: http.StatusBadRequest}
+	_, err := f.svc.DepositAddress(ctx, f.app.AppID, testdb.ChainBase, system)
+	require.ErrorIs(t, err, ErrProviderRefused)
+	_, err = f.svc.DepositAddress(ctx, f.app.AppID, testdb.ChainBase, system)
+	require.ErrorIs(t, err, ErrProviderRefused)
+	require.Len(t, f.privy.keys, 1)
+	var status string
+	require.NoError(t, f.d.Admin.NewSelect().Table("provider_call").Column("status").Where("app_id = ?", f.app.AppID).Scan(ctx, &status))
+	require.Equal(t, providercall.StatusFailed, status)
+}
+
+// TestCustomerReadyOnce checks onboarding makes the wallet, account and allowlist entry once each, with no agent key.
+func TestCustomerReadyOnce(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	ready, err := f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+	require.NoError(t, err)
+	require.Equal(t, strings.ToLower(ready.Wallet.Address), ready.Wallet.Address)
+	require.Equal(t, ready.Wallet.Address, ready.VenueAccount.AccountAddress)
+	require.Equal(t, VenueHyperliquid, ready.VenueAccount.Venue)
+	require.Nil(t, ready.VenueAccount.AgentKeyRef)
+	again, err := f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+	require.NoError(t, err)
+	require.Equal(t, ready.Wallet.ID, again.Wallet.ID)
+	require.Equal(t, 1, f.privy.creates)
+	require.Equal(t, 1, f.allow.calls[ready.Wallet.Address])
+}
+
+// TestCustomerReadyInParallel checks parallel onboarding of one customer ends with one wallet and one account.
+func TestCustomerReadyInParallel(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() { _, _ = f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID) })
+	}
+	wg.Wait()
+	_, err := f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+	require.NoError(t, err)
+	wallets, err := f.d.Admin.NewSelect().Model((*model.CustomerWallet)(nil)).Where("customer_id = ?", customer.ID).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, wallets)
+	venues, err := f.d.Admin.NewSelect().Model((*model.VenueAccount)(nil)).Where("customer_id = ?", customer.ID).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, venues)
+	require.Equal(t, 1, f.privy.creates)
+}
+
+// TestReplicasProvisionOnce runs deposit addresses and customer onboarding from five separate replicas at once and
+// proves Privy and the till allowlist are each called once per thing made.
+func TestReplicasProvisionOnce(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	errs := make(chan error, 10)
+	var wg sync.WaitGroup
+	for range 5 {
+		replica := f.replica()
+		wg.Go(func() {
+			_, err := replica.CreateDepositAddresses(ctx, f.app.AppID, system)
+			errs <- err
+		})
+		wg.Go(func() {
+			_, err := replica.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	require.Len(t, f.privy.keys, 3)
+	require.Equal(t, 3, f.privy.creates)
+	require.Len(t, f.allow.calls, 1)
+	for _, n := range f.allow.calls {
+		require.Equal(t, 1, n)
+	}
+	deposits, err := f.d.Admin.NewSelect().Model((*model.BusinessDepositAddress)(nil)).Where("app_id = ?", f.app.AppID).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, deposits)
+}
+
+// TestFrozenCustomerIsRefused checks a frozen customer gets no wallet.
+func TestFrozenCustomerIsRefused(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	_, err := f.d.Admin.ExecContext(ctx, "update customer set status = 'frozen', frozen_at = now() where app_id = ? and id = ?", f.app.AppID, customer.ID)
+	require.NoError(t, err)
+	_, err = f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+	require.ErrorIs(t, err, ErrCustomerNotActive)
+	require.Equal(t, 0, f.privy.creates)
+}
+
+// TestDepositAddressEndpoint checks GET lists without writing, POST makes and audits once, and scopes are enforced.
+func TestDepositAddressEndpoint(t *testing.T) {
+	f := newFixture(t)
+	gin.SetMode(gin.TestMode)
+	deps := httpapi.Deps{DB: f.d.App, Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}
+	key := kitkey.Row{AppID: f.app.AppID, ID: uuid.New(), Scopes: []string{kitkey.ScopeTreasuryRead, kitkey.ScopeTreasuryWrite}}
+	caller := func(*gin.Context) (Caller, error) {
+		return Caller{AppID: f.app.AppID, Actor: audit.Actor{Type: audit.ActorAPIKey, ID: key.ID.String()}}, nil
+	}
+	serve := func(method string, k kitkey.Row) *httptest.ResponseRecorder {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Request = c.Request.WithContext(apikey.WithCaller(c.Request.Context(), apikey.KeyCaller{Key: k}))
+		})
+		Module(f.svc, caller, nil)(deps, httpapi.Routes{API: r.Group("/v1"), Admin: r.Group("/admin/v1"), Internal: r.Group("/internal/v1")})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/v1/treasury/deposit-addresses", nil))
+		return w
+	}
+	list := func(w *httptest.ResponseRecorder) DepositAddressList {
+		var out DepositAddressList
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		return out
+	}
+	w := serve(http.MethodGet, key)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Empty(t, list(w).Items)
+	require.Equal(t, 0, f.privy.creates)
+	for range 2 {
+		w = serve(http.MethodPost, key)
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Len(t, list(w).Items, 2)
+	}
+	require.Equal(t, 2, f.privy.creates)
+	audits, err := f.d.Admin.NewSelect().Table("audit_event").Where("action = ?", actionDepositCreated).Count(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 2, audits)
+	require.Len(t, list(serve(http.MethodGet, key)).Items, 2)
+	readOnly := key
+	readOnly.Scopes = []string{kitkey.ScopeTreasuryRead}
+	require.Equal(t, http.StatusForbidden, serve(http.MethodPost, readOnly).Code)
+	var e httperror.Response
+	require.NoError(t, json.Unmarshal(serve(http.MethodGet, kitkey.Row{}).Body.Bytes(), &e))
+}
+
+// fakeSets records condition set items and can answer with a chosen error.
+type fakeSets struct {
+	items []privy.ConditionSetItemInput
+	err   error
+}
+
+// AddConditionSetItems records the items and returns the configured error.
+func (f *fakeSets) AddConditionSetItems(_ context.Context, _ string, items []privy.ConditionSetItemInput) ([]privy.ConditionSetItem, error) {
+	f.items = append(f.items, items...)
+	return nil, f.err
+}
+
+// TestPrivyTillAllowlist checks EVM addresses are lowercased and Solana accounts kept as they are, a value Privy already holds counts as done, and a missing set refuses.
+func TestPrivyTillAllowlist(t *testing.T) {
+	ctx := context.Background()
+	sets := &fakeSets{}
+	allow := NewPrivyTillAllowlist(sets, "cs_1")
+	require.NoError(t, allow.AllowRecipient(ctx, "k1", "0xAbCd000000000000000000000000000000000001"))
+	require.Equal(t, "0xabcd000000000000000000000000000000000001", sets.items[0].Value)
+	sets.err = &privy.APIError{StatusCode: http.StatusConflict}
+	require.NoError(t, allow.AllowRecipient(ctx, "k1", "0xabcd000000000000000000000000000000000001"))
+	sets.err = &privy.APIError{StatusCode: http.StatusBadRequest}
+	require.Error(t, allow.AllowRecipient(ctx, "k2", "0xabcd000000000000000000000000000000000002"))
+	require.ErrorIs(t, NewPrivyTillAllowlist(sets, "").AllowRecipient(ctx, "k3", "0x01"), errNoConditionSet)
+	sets.err = nil
+	ata := "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+	require.NoError(t, NewPrivySolanaTillAllowlist(sets, "cs_sol").AllowRecipient(ctx, "k4", ata))
+	require.Equal(t, ata, sets.items[len(sets.items)-1].Value)
+}
+
+// usdcATA returns the owner's USDC token account on the seeded Solana chain.
+func (f fixture) usdcATA(t *testing.T, owner string) string {
+	t.Helper()
+	var mint string
+	require.NoError(t, f.d.Admin.NewSelect().Table("asset").Column("contract_address").
+		Where("chain_id = ?", testdb.ChainSolana).Where("unit = 'USDC'").Scan(context.Background(), &mint))
+	ata, err := solana.FindATA(owner, mint, sol.TokenProgramID.String())
+	require.NoError(t, err)
+	return ata
+}
+
+// TestCustomerSolanaReadyOnce checks the first Solana funding makes one Solana wallet, an account on every Solana venue
+// and one Solana till allowlist entry for its USDC token account, and that later fundings for any venue make nothing new.
+func TestCustomerSolanaReadyOnce(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	address, err := f.svc.EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, VenueJupiter)
+	require.NoError(t, err)
+	_, err = sol.PublicKeyFromBase58(address)
+	require.NoError(t, err)
+	for _, venue := range SolanaVenues {
+		again, err := f.svc.EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, venue)
+		require.NoError(t, err)
+		require.Equal(t, address, again)
+	}
+	ready, err := f.svc.EnsureCustomerVenue(ctx, f.app.AppID, customer.ID, VenuePhoenix)
+	require.NoError(t, err)
+	require.Equal(t, VenuePhoenix, ready.VenueAccount.Venue)
+	require.Equal(t, address, ready.VenueAccount.AccountAddress)
+	require.Equal(t, familySolana, ready.Wallet.ChainFamily)
+	require.Equal(t, 1, f.privy.creates)
+	require.Equal(t, []string{"policy-customer-solana"}, f.privy.policies["cus_sol_"+customer.ID.String()])
+	require.Equal(t, map[string]int{f.usdcATA(t, address): 1}, f.solanaAllow.calls)
+	require.Empty(t, f.allow.calls)
+	var accounts []model.VenueAccount
+	require.NoError(t, f.d.Admin.NewSelect().Model(&accounts).Where("customer_id = ?", customer.ID).Order("venue").Scan(ctx))
+	require.Len(t, accounts, 3)
+	for i, venue := range []string{VenueJupiter, VenuePhoenix, VenueWorld} {
+		require.Equal(t, venue, accounts[i].Venue)
+		require.Equal(t, address, accounts[i].AccountAddress)
+	}
+	calls, err := f.d.Admin.NewSelect().Table("provider_call").Where("app_id = ?", f.app.AppID).Where("status = ?", providercall.StatusSucceeded).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, calls)
+}
+
+// TestCustomerVenueKeepsHyperliquid checks Hyperliquid funding through EnsureCustomerVenue is unchanged and lives beside the Solana wallet.
+func TestCustomerVenueKeepsHyperliquid(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	hl, err := f.svc.EnsureCustomerVenue(ctx, f.app.AppID, customer.ID, VenueHyperliquid)
+	require.NoError(t, err)
+	require.Equal(t, familyEVM, hl.Wallet.ChainFamily)
+	require.Equal(t, VenueHyperliquid, hl.VenueAccount.Venue)
+	require.Empty(t, f.solanaAllow.calls)
+	address, err := f.svc.EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, VenueWorld)
+	require.NoError(t, err)
+	require.NotEqual(t, hl.Wallet.Address, address)
+	again, err := f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+	require.NoError(t, err)
+	require.Equal(t, hl.Wallet.ID, again.Wallet.ID)
+	require.Equal(t, 2, f.privy.creates)
+	require.Equal(t, 1, f.allow.calls[hl.Wallet.Address])
+	_, err = f.svc.EnsureCustomerVenue(ctx, f.app.AppID, customer.ID, "nasdaq")
+	require.ErrorIs(t, err, ErrUnknownVenue)
+	_, err = f.svc.EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, VenueHyperliquid)
+	require.ErrorIs(t, err, ErrUnknownVenue)
+}
+
+// TestCustomerSolanaReplicasProvisionOnce runs Solana onboarding for every venue from five replicas at once and proves
+// one wallet, three accounts, one Privy create and one allowlist addition.
+func TestCustomerSolanaReplicasProvisionOnce(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	errs := make(chan error, 15)
+	var wg sync.WaitGroup
+	for range 5 {
+		replica := f.replica()
+		for _, venue := range SolanaVenues {
+			wg.Go(func() {
+				_, err := replica.EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, venue)
+				errs <- err
+			})
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 1, f.privy.creates)
+	require.Len(t, f.privy.keys, 1)
+	require.Len(t, f.solanaAllow.calls, 1)
+	for _, n := range f.solanaAllow.calls {
+		require.Equal(t, 1, n)
+	}
+	wallets, err := f.d.Admin.NewSelect().Model((*model.CustomerWallet)(nil)).Where("customer_id = ?", customer.ID).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, wallets)
+	venues, err := f.d.Admin.NewSelect().Model((*model.VenueAccount)(nil)).Where("customer_id = ?", customer.ID).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, venues)
+}
+
+// TestCustomerSolanaRefusals checks a frozen customer gets no Solana wallet and a missing Solana till allowlist stops funding.
+func TestCustomerSolanaRefusals(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	frozen := testdb.Customer(t, f.d.Admin, f.app)
+	_, err := f.d.Admin.ExecContext(ctx, "update customer set status = 'frozen', frozen_at = now() where app_id = ? and id = ?", f.app.AppID, frozen.ID)
+	require.NoError(t, err)
+	_, err = f.svc.EnsureCustomerSolana(ctx, f.app.AppID, frozen.ID, VenueJupiter)
+	require.ErrorIs(t, err, ErrCustomerNotActive)
+	require.Equal(t, 0, f.privy.creates)
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	_, err = f.svc.WithSolanaTill(nil).EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, VenueJupiter)
+	require.ErrorIs(t, err, errNoConditionSet)
+	_, err = f.svc.WithSolanaTill(NewPrivySolanaTillAllowlist(&fakeSets{}, "")).EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, VenueJupiter)
+	require.ErrorIs(t, err, errNoConditionSet)
+}
+
+// TestSOLFloatTopUp checks the float is sent up to the configured amount and never above it.
+func TestSOLFloatTopUp(t *testing.T) {
+	for _, c := range []struct{ current, want uint64 }{
+		{0, DefaultSOLFloatLamports},
+		{4_000_000, 6_000_000},
+		{DefaultSOLFloatLamports, 0},
+		{DefaultSOLFloatLamports + 1, 0},
+	} {
+		require.Equal(t, c.want, SOLFloatTopUp(c.current, DefaultSOLFloatLamports), "current %d", c.current)
+	}
+}

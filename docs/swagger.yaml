@@ -1,0 +1,4620 @@
+basePath: /
+definitions:
+  allocation.AmountBody:
+    properties:
+      amount:
+        type: string
+      venue:
+        enum:
+        - hyperliquid
+        - jupiter
+        - phoenix
+        - world
+        type: string
+    required:
+    - amount
+    type: object
+  allocation.Balance:
+    properties:
+      allocated:
+        type: string
+      customer_id:
+        type: string
+      venue:
+        type: string
+    type: object
+  builderfee.Sweep:
+    properties:
+      amount:
+        type: string
+      builder_wallet_id:
+        type: string
+      completed_at:
+        type: string
+      created_at:
+        type: string
+      failure_code:
+        type: string
+      id:
+        type: string
+      movement_id:
+        type: string
+      reason_code:
+        type: string
+      requested_by:
+        type: string
+      status:
+        type: string
+      till_wallet_id:
+        type: string
+    type: object
+  builderfee.SweepInput:
+    properties:
+      amount:
+        example: "250000000"
+        type: string
+      reason_code:
+        example: monthly_settlement
+        maxLength: 100
+        type: string
+    required:
+    - amount
+    - reason_code
+    type: object
+  deposit.UnattributedView:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      chain_id:
+        type: string
+      confirmed_at:
+        type: string
+      from_address:
+        type: string
+      id:
+        type: string
+      seen_at:
+        type: string
+      status:
+        type: string
+      to_address:
+        type: string
+      token_address:
+        type: string
+      tx_hash:
+        type: string
+    type: object
+  httpapi.List-builderfee_Sweep:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/builderfee.Sweep'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-deposit_UnattributedView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/deposit.UnattributedView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-movement_View:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/movement.View'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-payout_DestinationView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/payout.DestinationView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-payout_PayoutView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/payout.PayoutView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-platformsetup_FloatRuleView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/platformsetup.FloatRuleView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-platformsetup_SpendingLimitView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/platformsetup.SpendingLimitView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-platformsetup_WalletView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/platformsetup.WalletView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-referral_Reward:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/referral.Reward'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-reserve_summaryView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/reserve.summaryView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-signing_RecordView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/signing.RecordView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-staffledger_entryView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/staffledger.entryView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-staffledger_resultView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/staffledger.resultView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-staffledger_transactionView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/staffledger.transactionView'
+        type: array
+      next:
+        type: string
+    type: object
+  httperror.Body:
+    properties:
+      code:
+        type: string
+      message:
+        type: string
+    type: object
+  httperror.Response:
+    properties:
+      error:
+        $ref: '#/definitions/httperror.Body'
+      requestId:
+        type: string
+    type: object
+  hyperliquid.Signature:
+    properties:
+      r:
+        type: string
+      s:
+        type: string
+      v:
+        type: integer
+    type: object
+  movement.LegView:
+    properties:
+      action:
+        type: string
+      attempt:
+        type: integer
+      broadcast_at:
+        type: string
+      chain_id:
+        type: string
+      confirmed_at:
+        type: string
+      error:
+        type: string
+      id:
+        type: string
+      seq:
+        type: integer
+      status:
+        type: string
+      tx_hash:
+        type: string
+    type: object
+  movement.View:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      completed_at:
+        type: string
+      created_at:
+        type: string
+      customer_id:
+        type: string
+      failure_code:
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      legs:
+        items:
+          $ref: '#/definitions/movement.LegView'
+        type: array
+      route:
+        type: string
+      status:
+        type: string
+    type: object
+  payout.DestinationView:
+    properties:
+      active_from:
+        type: string
+      address:
+        type: string
+      chain_id:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      label:
+        type: string
+      provider:
+        type: string
+      provider_account_ref:
+        type: string
+      removed_at:
+        type: string
+      status:
+        type: string
+    type: object
+  payout.PayoutView:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      completed_at:
+        type: string
+      created_at:
+        type: string
+      destination_id:
+        type: string
+      failure_code:
+        type: string
+      fiat_transfer_id:
+        type: string
+      id:
+        type: string
+      source:
+        type: string
+      status:
+        type: string
+    type: object
+  payout.destinationRequest:
+    properties:
+      address:
+        maxLength: 64
+        type: string
+      chain_id:
+        maxLength: 32
+        type: string
+      kind:
+        enum:
+        - bank
+        - usdc
+        type: string
+      label:
+        maxLength: 100
+        minLength: 1
+        type: string
+      provider:
+        maxLength: 64
+        type: string
+      provider_account_ref:
+        maxLength: 255
+        type: string
+    required:
+    - kind
+    - label
+    type: object
+  payout.payoutRequest:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        minimum: 1
+        type: integer
+      destination_id:
+        type: string
+      source:
+        enum:
+        - treasury
+        - fee_revenue
+        type: string
+    required:
+    - asset_id
+    - destination_id
+    - source
+    type: object
+  platformsetup.AddSignerRequest:
+    properties:
+      address:
+        maxLength: 100
+        type: string
+      device:
+        enum:
+        - hardware_wallet
+        - mobile_wallet
+        - other
+        type: string
+      label:
+        maxLength: 100
+        type: string
+      proposer:
+        maxLength: 100
+        type: string
+    required:
+    - address
+    - device
+    - label
+    type: object
+  platformsetup.CCTPDestination:
+    properties:
+      address:
+        maxLength: 100
+        type: string
+      chain_id:
+        maxLength: 32
+        type: string
+    required:
+    - address
+    - chain_id
+    type: object
+  platformsetup.CreateReserveRequest:
+    properties:
+      chain_id:
+        maxLength: 32
+        type: string
+      deploy_salt:
+        maxLength: 100
+        minLength: 8
+        type: string
+      label:
+        maxLength: 100
+        type: string
+      signers:
+        items:
+          $ref: '#/definitions/platformsetup.SignerInput'
+        maxItems: 10
+        minItems: 3
+        type: array
+      threshold:
+        maximum: 10
+        minimum: 2
+        type: integer
+    required:
+    - chain_id
+    - deploy_salt
+    - label
+    - signers
+    - threshold
+    type: object
+  platformsetup.CreateWalletRequest:
+    properties:
+      chain_id:
+        maxLength: 32
+        type: string
+      label:
+        maxLength: 100
+        type: string
+      role:
+        enum:
+        - till
+        - gas
+        - builder
+        type: string
+    required:
+    - chain_id
+    - label
+    - role
+    type: object
+  platformsetup.EVMCall:
+    properties:
+      data:
+        type: string
+      to:
+        type: string
+    type: object
+  platformsetup.FloatRuleRequest:
+    properties:
+      high_water:
+        type: string
+      low_water:
+        type: string
+      max_per_day:
+        type: string
+      max_per_transfer:
+        type: string
+      source_wallet_id:
+        type: string
+      target:
+        type: string
+    required:
+    - low_water
+    - source_wallet_id
+    - target
+    type: object
+  platformsetup.FloatRuleView:
+    properties:
+      asset_id:
+        type: integer
+      chain_id:
+        type: string
+      high_water:
+        type: string
+      low_water:
+        type: string
+      max_per_day:
+        type: string
+      max_per_transfer:
+        type: string
+      source_wallet_id:
+        type: string
+      target:
+        type: string
+      till_wallet_id:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  platformsetup.PauseRequest:
+    properties:
+      reason:
+        maxLength: 500
+        type: string
+    required:
+    - reason
+    type: object
+  platformsetup.PolicyRequest:
+    properties:
+      cctp_destinations:
+        items:
+          $ref: '#/definitions/platformsetup.CCTPDestination'
+        maxItems: 20
+        type: array
+      cctp_withdrawals:
+        items:
+          $ref: '#/definitions/platformsetup.CCTPDestination'
+        maxItems: 20
+        type: array
+      daily_cap:
+        type: string
+      extra_programs:
+        items:
+          type: string
+        maxItems: 10
+        type: array
+      max_per_transfer:
+        type: string
+      recipient_condition_set_id:
+        maxLength: 100
+        type: string
+      recipients:
+        items:
+          type: string
+        maxItems: 100
+        type: array
+      withdraw_destinations:
+        items:
+          type: string
+        maxItems: 100
+        type: array
+    type: object
+  platformsetup.PolicyView:
+    properties:
+      aggregation_id:
+        type: string
+      policy_id:
+        type: string
+      wallet:
+        $ref: '#/definitions/platformsetup.WalletView'
+    type: object
+  platformsetup.ProposerRequest:
+    properties:
+      proposer:
+        maxLength: 100
+        type: string
+    type: object
+  platformsetup.ReserveView:
+    properties:
+      safe_deploy:
+        $ref: '#/definitions/platformsetup.EVMCall'
+      safe_proposal:
+        $ref: '#/definitions/platformsetup.SafeProposal'
+      signers:
+        items:
+          $ref: '#/definitions/platformsetup.SignerView'
+        type: array
+      squads_create:
+        $ref: '#/definitions/platformsetup.SolanaProposal'
+      squads_proposal:
+        $ref: '#/definitions/platformsetup.SolanaProposal'
+      wallet:
+        $ref: '#/definitions/platformsetup.WalletView'
+    type: object
+  platformsetup.SafeProposal:
+    properties:
+      data:
+        type: string
+      nonce:
+        type: string
+      operation:
+        type: integer
+      safe:
+        type: string
+      safe_tx_hash:
+        type: string
+      to:
+        type: string
+      value:
+        type: string
+    type: object
+  platformsetup.SignerInput:
+    properties:
+      address:
+        maxLength: 100
+        type: string
+      device:
+        enum:
+        - hardware_wallet
+        - mobile_wallet
+        - other
+        type: string
+      label:
+        maxLength: 100
+        type: string
+    required:
+    - address
+    - device
+    - label
+    type: object
+  platformsetup.SignerView:
+    properties:
+      added_at:
+        type: string
+      device:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+      removed_at:
+        type: string
+      signer_address:
+        type: string
+      status:
+        type: string
+    type: object
+  platformsetup.SolanaProposal:
+    properties:
+      fee_payer:
+        type: string
+      on_chain:
+        type: boolean
+      transaction:
+        type: string
+      transaction_index:
+        type: integer
+    type: object
+  platformsetup.SpendingLimitRequest:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      period_seconds:
+        minimum: 60
+        type: integer
+      proposer:
+        maxLength: 100
+        type: string
+      till_wallet_id:
+        type: string
+    required:
+    - amount
+    - asset_id
+    - period_seconds
+    - till_wallet_id
+    type: object
+  platformsetup.SpendingLimitView:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      chain_id:
+        type: string
+      drift_detected_at:
+        type: string
+      id:
+        type: string
+      onchain_ref:
+        type: string
+      period_seconds:
+        type: integer
+      reserve_wallet_id:
+        type: string
+      safe_proposal:
+        $ref: '#/definitions/platformsetup.SafeProposal'
+      squads_proposal:
+        $ref: '#/definitions/platformsetup.SolanaProposal'
+      status:
+        type: string
+      synced_at:
+        type: string
+      till_wallet_id:
+        type: string
+    type: object
+  platformsetup.WalletView:
+    properties:
+      activated_at:
+        type: string
+      address:
+        type: string
+      chain_id:
+        type: string
+      created_at:
+        type: string
+      custody:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+      paused_reason:
+        type: string
+      privy_wallet_id:
+        type: string
+      role:
+        type: string
+      status:
+        type: string
+      threshold:
+        type: integer
+    type: object
+  provisioning.DepositAddressList:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/provisioning.DepositAddressView'
+        type: array
+    type: object
+  provisioning.DepositAddressView:
+    properties:
+      address:
+        type: string
+      chain_id:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+    type: object
+  referral.MarkPaidBody:
+    properties:
+      reference:
+        maxLength: 200
+        type: string
+    type: object
+  referral.Reward:
+    properties:
+      amount:
+        type: string
+      cancel_reason:
+        type: string
+      cancelled_at:
+        type: string
+      capped_from:
+        type: string
+      created_at:
+        type: string
+      hold_until:
+        type: string
+      id:
+        type: string
+      ledger_transaction_id:
+        type: string
+      movement_id:
+        type: string
+      paid_at:
+        type: string
+      paid_ref:
+        type: string
+      recipient_customer_id:
+        type: string
+      recipient_role:
+        type: string
+      referral_id:
+        type: string
+      released_at:
+        type: string
+      settings_version:
+        type: integer
+      source_ref:
+        type: string
+      status:
+        type: string
+      trigger:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  reserve.accountView:
+    properties:
+      is_signer:
+        type: boolean
+      is_writable:
+        type: boolean
+      pubkey:
+        type: string
+    type: object
+  reserve.executionRequest:
+    properties:
+      tx_hash:
+        type: string
+    required:
+    - tx_hash
+    type: object
+  reserve.instructionView:
+    properties:
+      accounts:
+        items:
+          $ref: '#/definitions/reserve.accountView'
+        type: array
+      data:
+        type: string
+      program_id:
+        type: string
+    type: object
+  reserve.prepareRequest:
+    properties:
+      proposer:
+        maxLength: 64
+        type: string
+    type: object
+  reserve.proposalView:
+    properties:
+      amount:
+        type: string
+      approvals:
+        items:
+          type: string
+        type: array
+      asset_id:
+        type: integer
+      chain_id:
+        type: string
+      created_at:
+        type: string
+      destination:
+        type: string
+      failure_reason:
+        type: string
+      id:
+        type: string
+      movement_id:
+        type: string
+      payout_id:
+        type: string
+      platform_wallet_id:
+        type: string
+      purpose:
+        type: string
+      reference_id:
+        type: string
+      safe:
+        $ref: '#/definitions/reserve.safeView'
+      squads:
+        $ref: '#/definitions/reserve.squadsView'
+      status:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  reserve.safeView:
+    properties:
+      data:
+        type: string
+      exec_data:
+        type: string
+      execution_tx_hash:
+        type: string
+      nonce:
+        type: string
+      operation:
+        type: integer
+      safe:
+        type: string
+      safe_tx_hash:
+        type: string
+      threshold:
+        type: integer
+      to:
+        type: string
+      value:
+        type: string
+    type: object
+  reserve.signatureRequest:
+    properties:
+      signature:
+        maxLength: 200
+        type: string
+      signer:
+        maxLength: 64
+        type: string
+    required:
+    - signature
+    - signer
+    type: object
+  reserve.squadsView:
+    properties:
+      index:
+        type: integer
+      instructions:
+        items:
+          $ref: '#/definitions/reserve.instructionView'
+        type: array
+      vault_message:
+        type: string
+    type: object
+  reserve.summaryView:
+    properties:
+      chain_id:
+        type: string
+      created_at:
+        type: string
+      failure_reason:
+        type: string
+      id:
+        type: string
+      movement_id:
+        type: string
+      platform_wallet_id:
+        type: string
+      purpose:
+        type: string
+      reference_id:
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  settlement.StallList:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/settlement.StallView'
+        type: array
+    type: object
+  settlement.StallView:
+    properties:
+      app_id:
+        type: integer
+      error:
+        type: string
+      ref:
+        type: string
+      stalled_at:
+        type: string
+      stream:
+        type: string
+      synced_to_ms:
+        type: integer
+      venue_account_id:
+        type: string
+    type: object
+  signing.BuilderView:
+    properties:
+      address:
+        type: string
+      fee:
+        type: integer
+    type: object
+  signing.RecordView:
+    properties:
+      app_id:
+        type: integer
+      attempt_id:
+        type: string
+      caller:
+        type: string
+      chain_id:
+        type: string
+      customer_id:
+        type: string
+      id:
+        type: string
+      leg_id:
+        type: string
+      movement_id:
+        type: string
+      occurred_at:
+        type: string
+      outcome:
+        type: string
+      provider_call_id:
+        type: string
+      purpose:
+        type: string
+      reason:
+        type: string
+      reason_code:
+        type: string
+      request_hash:
+        type: string
+      request_id:
+        type: string
+      signature:
+        type: string
+      summary:
+        type: object
+      wallet_address:
+        type: string
+      wallet_kind:
+        type: string
+    type: object
+  signing.SolanaAccountView:
+    properties:
+      app_id:
+        type: integer
+      customer_id:
+        type: string
+      spot_fee_tenth_bps:
+        type: integer
+      venues:
+        items:
+          type: string
+        type: array
+    type: object
+  signing.SolanaCollateralBody:
+    properties:
+      amount:
+        maxLength: 20
+        type: string
+      kind:
+        enum:
+        - deposit
+        - withdraw
+        type: string
+    required:
+    - amount
+    - kind
+    type: object
+  signing.SolanaSignBody:
+    properties:
+      account:
+        maxLength: 64
+        type: string
+      collateral:
+        $ref: '#/definitions/signing.SolanaCollateralBody'
+      leverage:
+        type: string
+      market:
+        maxLength: 64
+        type: string
+      notional_usdc:
+        type: string
+      reduce_only:
+        type: boolean
+      request_id:
+        maxLength: 255
+        type: string
+      transaction:
+        type: string
+      venue:
+        enum:
+        - jupiter
+        - phoenix
+        - world
+        type: string
+    required:
+    - account
+    - request_id
+    - transaction
+    - venue
+    type: object
+  signing.SolanaSignView:
+    properties:
+      signature:
+        type: string
+      transaction:
+        type: string
+    type: object
+  signing.TradeSignBody:
+    properties:
+      action:
+        type: string
+      nonce:
+        type: integer
+    required:
+    - action
+    - nonce
+    type: object
+  signing.TradeSignView:
+    properties:
+      account:
+        type: string
+      nonce:
+        type: integer
+      signature:
+        $ref: '#/definitions/hyperliquid.Signature'
+      type:
+        type: string
+    type: object
+  signing.TradingAccountView:
+    properties:
+      app_id:
+        type: integer
+      builder:
+        $ref: '#/definitions/signing.BuilderView'
+      customer_id:
+        type: string
+    type: object
+  signing.TradingLimitsBody:
+    properties:
+      max_daily_turnover_usdc:
+        type: string
+      max_order_usdc:
+        type: string
+      price_band_bps:
+        maximum: 5000
+        minimum: 1
+        type: integer
+      reason:
+        maxLength: 500
+        type: string
+      sign_burst:
+        maximum: 10000
+        minimum: 1
+        type: integer
+      sign_rps:
+        maximum: 1000
+        type: number
+    required:
+    - reason
+    type: object
+  signing.TradingLimitsView:
+    properties:
+      app_id:
+        type: integer
+      max_daily_turnover_usdc:
+        type: string
+      max_order_usdc:
+        type: string
+      price_band_bps:
+        type: integer
+      sign_burst:
+        type: integer
+      sign_rps:
+        type: number
+    type: object
+  staffledger.EquityInput:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      external_ref:
+        maxLength: 200
+        type: string
+      platform_wallet_id:
+        type: string
+      reason_code:
+        maxLength: 100
+        type: string
+    required:
+    - amount
+    - asset_id
+    - platform_wallet_id
+    - reason_code
+    type: object
+  staffledger.ResolveInput:
+    properties:
+      note:
+        maxLength: 1000
+        type: string
+      reason_code:
+        maxLength: 100
+        type: string
+    required:
+    - note
+    - reason_code
+    type: object
+  staffledger.WithdrawalInput:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      external_ref:
+        maxLength: 200
+        type: string
+      platform_wallet_id:
+        type: string
+      reason_code:
+        maxLength: 100
+        type: string
+      source:
+        enum:
+        - equity
+        - revenue
+        type: string
+    required:
+    - amount
+    - asset_id
+    - external_ref
+    - platform_wallet_id
+    - reason_code
+    - source
+    type: object
+  staffledger.accountView:
+    properties:
+      app_id:
+        type: integer
+      id:
+        type: string
+      kind:
+        type: string
+      status:
+        type: string
+      unit:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  staffledger.entryView:
+    properties:
+      account_id:
+        type: string
+      amount:
+        type: string
+      balance_after:
+        type: string
+      direction:
+        type: string
+      effective_at:
+        type: string
+      seq:
+        type: integer
+      transaction_id:
+        type: string
+      unit:
+        type: string
+    type: object
+  staffledger.periodRequest:
+    properties:
+      ends_at:
+        type: string
+      starts_at:
+        type: string
+    required:
+    - ends_at
+    - starts_at
+    type: object
+  staffledger.periodView:
+    properties:
+      closed_at:
+        type: string
+      ends_at:
+        type: string
+      id:
+        type: integer
+      starts_at:
+        type: string
+      status:
+        type: string
+    type: object
+  staffledger.postedView:
+    properties:
+      transaction_id:
+        type: string
+    type: object
+  staffledger.reasonRequest:
+    properties:
+      reason_code:
+        maxLength: 100
+        type: string
+    required:
+    - reason_code
+    type: object
+  staffledger.resultView:
+    properties:
+      address:
+        type: string
+      asset_id:
+        type: integer
+      block_number:
+        type: integer
+      chain_id:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      ledger_account_id:
+        type: string
+      ledger_balance:
+        type: string
+      note:
+        type: string
+      onchain_balance:
+        type: string
+      resolution_transaction_id:
+        type: string
+      run_id:
+        type: string
+      status:
+        type: string
+    type: object
+  staffledger.retryRequest:
+    properties:
+      attempt:
+        maximum: 100
+        minimum: 2
+        type: integer
+      reason_code:
+        maxLength: 100
+        type: string
+    required:
+    - attempt
+    - reason_code
+    type: object
+  staffledger.retryView:
+    properties:
+      attempt:
+        type: integer
+      movement_id:
+        type: string
+      status:
+        type: string
+    type: object
+  staffledger.runRequest:
+    properties:
+      scope:
+        enum:
+        - all
+        - chain
+        - wallet
+        - app
+        type: string
+      scope_ref:
+        maxLength: 100
+        type: string
+    required:
+    - scope
+    type: object
+  staffledger.runView:
+    properties:
+      finished_at:
+        type: string
+      id:
+        type: string
+      scope:
+        type: string
+      scope_ref:
+        type: string
+      skipped:
+        items:
+          $ref: '#/definitions/staffledger.skipView'
+        type: array
+      started_at:
+        type: string
+      status:
+        type: string
+    type: object
+  staffledger.skipView:
+    properties:
+      ledger_account_id:
+        type: string
+      reason:
+        type: string
+    type: object
+  staffledger.statusRequest:
+    properties:
+      reason:
+        maxLength: 500
+        type: string
+      status:
+        enum:
+        - open
+        - frozen
+        - closed
+        type: string
+    required:
+    - reason
+    - status
+    type: object
+  staffledger.transactionView:
+    properties:
+      customer_id:
+        type: string
+      effective_at:
+        type: string
+      entries:
+        items:
+          $ref: '#/definitions/staffledger.entryView'
+        type: array
+      external_ref:
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      movement_id:
+        type: string
+      payout_id:
+        type: string
+    type: object
+  staffledger.treasuryReply:
+    properties:
+      balances:
+        items:
+          $ref: '#/definitions/staffledger.treasuryView'
+        type: array
+    type: object
+  staffledger.treasuryView:
+    properties:
+      fee_revenue:
+        type: string
+      held_for_payouts:
+        type: string
+      treasury:
+        type: string
+      unit:
+        type: string
+    type: object
+info:
+  contact: {}
+  description: Treasuries, customer allocations, movements, payouts and the ledger.
+    API routes under /v1 take an API key, admin routes under /admin/v1 take a staff
+    JWT and internal routes under /internal/v1 take a service JWT, all as "Bearer
+    <token>" in the Authorization header. Amounts are strings of whole base units.
+  title: UltraFinance Wallet Service API
+  version: "1.0"
+paths:
+  /admin/v1/accounting-periods:
+    post:
+      consumes:
+      - application/json
+      description: Opens a period, or returns the one with the same start and end.
+        Admin only.
+      parameters:
+      - description: Start and end
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.periodRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The period already existed
+          schema:
+            $ref: '#/definitions/staffledger.periodView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/staffledger.periodView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Open an accounting period
+      tags:
+      - ledger
+  /admin/v1/accounting-periods/{id}/close:
+    post:
+      description: Moves a period toward closed. Admin only.
+      parameters:
+      - description: Accounting period id
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.periodView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Close an accounting period
+      tags:
+      - ledger
+  /admin/v1/apps/{app_id}/payouts/{id}/cancel:
+    post:
+      description: Cancels a payout that has not started sending and releases what
+        it held. Admin or risk.
+      parameters:
+      - description: App id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Payout id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.PayoutView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Cancel a payout
+      tags:
+      - payouts
+  /admin/v1/apps/{app_id}/referral-rewards:
+    get:
+      description: Any staff member. Same filters as the business's own list.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Recipient customer id
+        in: query
+        name: customer_id
+        type: string
+      - description: Referral link id
+        in: query
+        name: referral_id
+        type: string
+      - description: Reward status
+        in: query
+        name: status
+        type: string
+      - description: Page size, at most 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-referral_Reward'
+      security:
+      - StaffAuth: []
+      summary: List a business's referral rewards
+      tags:
+      - admin
+  /admin/v1/apps/{app_id}/trading-limits:
+    get:
+      description: Any staff member. The price band, signing rate, largest order on
+        any venue and daily turnover per customer the trade signer applies, defaults
+        filled in.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/signing.TradingLimitsView'
+      security:
+      - StaffAuth: []
+      summary: Get a business's trading limits
+      tags:
+      - admin
+    put:
+      consumes:
+      - application/json
+      description: 'Admin or risk staff. Replaces the business''s price band, signing
+        rate, largest order on any venue (max_order_usdc) and USDC a customer''s signed
+        orders may move in 24 hours (max_daily_turnover_usdc), both decimal strings;
+        an empty field returns it to the default. Safe to repeat: the same body leaves
+        the same limits and records each change once.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: New limits
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/signing.TradingLimitsBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/signing.TradingLimitsView'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: A limit is out of range
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Set a business's trading limits
+      tags:
+      - admin
+  /admin/v1/builder/sweeps:
+    get:
+      description: Any staff member. Newest first, with each sweep's movement status.
+      parameters:
+      - description: Page size, at most 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-builderfee_Sweep'
+        "403":
+          description: Not active staff
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List builder sweeps
+      tags:
+      - admin
+    post:
+      consumes:
+      - application/json
+      description: 'Admin only. Sends amount (USDC base units) from the builder wallet
+        to our one active HyperCore till, never anywhere else. Refused with 422 when
+        the ledger does not hold that much in the builder beyond open sweeps, or when
+        the builder''s withdrawable balance on Hyperliquid would fall under 100 USDC.
+        Repeating the same Idempotency-Key and body returns the same sweep; the same
+        key with another body answers 409. The send runs in the background: poll the
+        sweep until its status is completed or failed.'
+      parameters:
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Amount in USDC base units and the reason
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/builderfee.SweepInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/builderfee.Sweep'
+        "400":
+          description: Bad amount, reason or Idempotency-Key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not an active admin
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Key reused for another sweep, or not exactly one active HyperCore
+            till
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: No active builder, too little on the ledger, or under the venue
+            minimum
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Sweep the builder wallet to the HyperCore till
+      tags:
+      - admin
+  /admin/v1/builder/sweeps/{id}:
+    get:
+      description: Any staff member.
+      parameters:
+      - description: Sweep id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/builderfee.Sweep'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Get a builder sweep
+      tags:
+      - admin
+  /admin/v1/ledger/accounts/{id}/status:
+    post:
+      consumes:
+      - application/json
+      description: Freezes, unfreezes or closes one ledger account through ledger_set_account_status,
+        with an audit event. Needs the admin or risk role.
+      parameters:
+      - description: Ledger account id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: New status and reason
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.statusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.accountView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Set a ledger account status
+      tags:
+      - ledger
+  /admin/v1/ledger/equity-contributions:
+    post:
+      consumes:
+      - application/json
+      description: Records UltraFinance putting its own coins into one of its wallets.
+        Admin only.
+      parameters:
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Wallet, asset, amount and reason
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.EquityInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.postedView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Record an equity contribution
+      tags:
+      - ledger
+  /admin/v1/ledger/reserve-withdrawals:
+    post:
+      consumes:
+      - application/json
+      description: Records UltraFinance taking its own money out of a reserve, from
+        equity or revenue. Admin only.
+      parameters:
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Wallet, asset, amount, source and reason
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.WithdrawalInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.postedView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "402":
+          description: Not enough equity or revenue
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Record a reserve withdrawal
+      tags:
+      - ledger
+  /admin/v1/ledger/transactions/{id}/reverse:
+    post:
+      consumes:
+      - application/json
+      description: Posts the exact mirror of a ledger transaction; a transaction can
+        be reversed once. Admin only.
+      parameters:
+      - description: Ledger transaction id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Reason code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.reasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.postedView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Reverse a ledger transaction
+      tags:
+      - ledger
+  /admin/v1/platform/reserves:
+    post:
+      consumes:
+      - application/json
+      description: Stores a 2-of-3 reserve (Safe on Base, Squads on Solana) and returns
+        what staff submit to create it on chain. Engineers and admins.
+      parameters:
+      - description: Chain and signers
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/platformsetup.CreateReserveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The reserve already existed
+          schema:
+            $ref: '#/definitions/platformsetup.ReserveView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/platformsetup.ReserveView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Create a reserve
+      tags:
+      - platform
+  /admin/v1/platform/reserves/{wallet_id}:
+    get:
+      description: One reserve and its signers.
+      parameters:
+      - description: Reserve id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.ReserveView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Get a reserve
+      tags:
+      - platform
+  /admin/v1/platform/reserves/{wallet_id}/activate:
+    post:
+      description: Reads the reserve back from the chain and makes it active once
+        it matches. Engineers and admins.
+      parameters:
+      - description: Reserve id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.ReserveView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Activate a reserve
+      tags:
+      - platform
+  /admin/v1/platform/reserves/{wallet_id}/signers:
+    post:
+      consumes:
+      - application/json
+      description: Adds a proposed signer and, on a live reserve, returns the transaction
+        that adds them on chain. Engineers and admins.
+      parameters:
+      - description: Reserve id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      - description: Signer
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/platformsetup.AddSignerRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.ReserveView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Add a reserve signer
+      tags:
+      - platform
+  /admin/v1/platform/reserves/{wallet_id}/signers/{signer_id}/remove:
+    post:
+      consumes:
+      - application/json
+      description: Drops a proposed signer, or returns the transaction that removes
+        an active one on chain. Engineers and admins.
+      parameters:
+      - description: Reserve id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      - description: Signer id
+        in: path
+        name: signer_id
+        required: true
+        type: string
+      - description: Squads member proposing the change
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/platformsetup.ProposerRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.ReserveView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Remove a reserve signer
+      tags:
+      - platform
+  /admin/v1/platform/reserves/{wallet_id}/signers/{signer_id}/swap:
+    post:
+      consumes:
+      - application/json
+      description: Proposes a new signer in place of an active one and returns the
+        transaction that swaps them. Engineers and admins.
+      parameters:
+      - description: Reserve id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      - description: Signer id
+        in: path
+        name: signer_id
+        required: true
+        type: string
+      - description: New signer
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/platformsetup.AddSignerRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.ReserveView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Swap a reserve signer
+      tags:
+      - platform
+  /admin/v1/platform/reserves/{wallet_id}/signers/sync:
+    post:
+      description: Reads a live reserve's owners back from the chain and records the
+        changes found there. Engineers and admins.
+      parameters:
+      - description: Reserve id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.ReserveView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Sync reserve signers
+      tags:
+      - platform
+  /admin/v1/platform/spending-limits:
+    get:
+      description: Every spending limit that is not revoked.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-platformsetup_SpendingLimitView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List spending limits
+      tags:
+      - platform
+    post:
+      consumes:
+      - application/json
+      description: Stores a till spending limit on a reserve and returns the reserve
+        transaction that adds it. Engineers and admins.
+      parameters:
+      - description: Reserve, till, asset and amount
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/platformsetup.SpendingLimitRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The limit already existed
+          schema:
+            $ref: '#/definitions/platformsetup.SpendingLimitView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/platformsetup.SpendingLimitView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Propose a spending limit
+      tags:
+      - platform
+  /admin/v1/platform/spending-limits/{limit_id}/revoke:
+    post:
+      consumes:
+      - application/json
+      description: Marks a limit revoked once the chain no longer holds it, or returns
+        the transaction that removes it. Engineers and admins.
+      parameters:
+      - description: Spending limit id
+        in: path
+        name: limit_id
+        required: true
+        type: string
+      - description: Squads member proposing the change
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/platformsetup.ProposerRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.SpendingLimitView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Revoke a spending limit
+      tags:
+      - platform
+  /admin/v1/platform/spending-limits/{limit_id}/sync:
+    post:
+      description: Reads a spending limit back from the chain. Engineers and admins.
+      parameters:
+      - description: Spending limit id
+        in: path
+        name: limit_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.SpendingLimitView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Sync a spending limit
+      tags:
+      - platform
+  /admin/v1/platform/wallets:
+    get:
+      description: Optionally by role and chain.
+      parameters:
+      - description: Only wallets with this role
+        in: query
+        name: role
+        type: string
+      - description: Only wallets on this chain
+        in: query
+        name: chain_id
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-platformsetup_WalletView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List platform wallets
+      tags:
+      - platform
+    post:
+      consumes:
+      - application/json
+      description: Makes a till or gas wallet in Privy. Engineers and admins.
+      parameters:
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Role and chain
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/platformsetup.CreateWalletRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The wallet already existed
+          schema:
+            $ref: '#/definitions/platformsetup.WalletView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/platformsetup.WalletView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Create a platform wallet
+      tags:
+      - platform
+  /admin/v1/platform/wallets/{wallet_id}:
+    get:
+      parameters:
+      - description: Platform wallet id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.WalletView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Get a platform wallet
+      tags:
+      - platform
+  /admin/v1/platform/wallets/{wallet_id}/float-rules:
+    get:
+      parameters:
+      - description: Platform wallet id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-platformsetup_FloatRuleView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List a till's float rules
+      tags:
+      - platform
+  /admin/v1/platform/wallets/{wallet_id}/float-rules/{asset_id}:
+    put:
+      consumes:
+      - application/json
+      description: Writes a till's float rule for one asset. Engineers and admins.
+      parameters:
+      - description: Platform wallet id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      - description: Asset id
+        in: path
+        name: asset_id
+        required: true
+        type: integer
+      - description: Float rule
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/platformsetup.FloatRuleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.FloatRuleView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Set a till float rule
+      tags:
+      - platform
+  /admin/v1/platform/wallets/{wallet_id}/pause:
+    post:
+      consumes:
+      - application/json
+      description: Stops all signing for the wallet. Risk, engineers and admins.
+      parameters:
+      - description: Platform wallet id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      - description: Reason
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/platformsetup.PauseRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.WalletView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Pause a platform wallet
+      tags:
+      - platform
+  /admin/v1/platform/wallets/{wallet_id}/policy:
+    post:
+      consumes:
+      - application/json
+      description: Sets a till or gas wallet's Privy policy and makes it active. Engineers
+        and admins.
+      parameters:
+      - description: Platform wallet id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Policy settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/platformsetup.PolicyRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.PolicyView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Apply a wallet policy
+      tags:
+      - platform
+  /admin/v1/platform/wallets/{wallet_id}/resume:
+    post:
+      description: Lets a paused wallet sign again. Risk, engineers and admins.
+      parameters:
+      - description: Platform wallet id
+        in: path
+        name: wallet_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/platformsetup.WalletView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Resume a platform wallet
+      tags:
+      - platform
+  /admin/v1/reconciliation/results:
+    get:
+      description: Newest first, optionally by status.
+      parameters:
+      - description: Only results with this status
+        in: query
+        name: status
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-staffledger_resultView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List reconciliation results
+      tags:
+      - reconciliation
+  /admin/v1/reconciliation/results/{id}/resolve:
+    post:
+      consumes:
+      - application/json
+      description: Posts a reconciliation_adjustment against reconciliation_difference
+        and links it to the result. Admin only.
+      parameters:
+      - description: Reconciliation result id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Reason code and note
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.ResolveInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.resultView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Resolve a reconciliation mismatch
+      tags:
+      - reconciliation
+  /admin/v1/reconciliation/runs:
+    post:
+      consumes:
+      - application/json
+      description: Reconciles all accounts, a chain, a wallet or an app now. Holdings
+        that could not be compared this run (a movement in flight, venue events not
+        booked yet, a failed or timed-out read, or a mismatch that changed when read
+        again) are listed under skipped; a skip is not a mismatch.
+      parameters:
+      - description: Scope
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.runRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.runView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Start a reconciliation run
+      tags:
+      - reconciliation
+  /admin/v1/reconciliation/runs/{id}:
+    get:
+      parameters:
+      - description: Reconciliation run id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.runView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Get a reconciliation run
+      tags:
+      - reconciliation
+  /admin/v1/reserve-proposals:
+    get:
+      description: Reserve transactions waiting for or done by the 2-of-3 signers,
+        newest first.
+      parameters:
+      - description: Only proposals with this status
+        in: query
+        name: status
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-reserve_summaryView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List reserve proposals
+      tags:
+      - reserve
+  /admin/v1/reserve-proposals/{id}:
+    get:
+      description: 'What signers sign: the SafeTx and hash, with the execTransaction
+        calldata once enough have signed, or the Squads instructions for the named
+        member.'
+      parameters:
+      - description: Reserve proposal id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Squads member to build instructions for
+        in: query
+        name: proposer
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/reserve.proposalView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Get a reserve proposal
+      tags:
+      - reserve
+  /admin/v1/reserve-proposals/{id}/abandon:
+    post:
+      description: Marks a stuck proposal abandoned; it is closed once the chain shows
+        its nonce or index used by something else. Admin only.
+      parameters:
+      - description: Reserve proposal id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/reserve.proposalView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Abandon a reserve proposal
+      tags:
+      - reserve
+  /admin/v1/reserve-proposals/{id}/execution:
+    post:
+      consumes:
+      - application/json
+      description: Records the transaction that executed the proposal; the worker
+        checks it on chain before completing anything. Admin only.
+      parameters:
+      - description: Reserve proposal id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Execution transaction hash
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/reserve.executionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/reserve.proposalView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Record a Safe execution
+      tags:
+      - reserve
+  /admin/v1/reserve-proposals/{id}/prepare:
+    post:
+      consumes:
+      - application/json
+      description: Builds the Safe transaction at the next nonce, or the Squads vault
+        transaction at the next index. Admin only.
+      parameters:
+      - description: Reserve proposal id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Squads proposer, if any
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/reserve.prepareRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/reserve.proposalView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Prepare a reserve proposal
+      tags:
+      - reserve
+  /admin/v1/reserve-proposals/{id}/signatures:
+    post:
+      consumes:
+      - application/json
+      description: Adds one signer's checked signature over the SafeTx hash. Admin
+        only.
+      parameters:
+      - description: Reserve proposal id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Signer and signature
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/reserve.signatureRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/reserve.proposalView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: Not allowed in the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Add a Safe signature
+      tags:
+      - reserve
+  /admin/v1/settlement/stalls:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/settlement.StallList'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not platform staff
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List stalled settlement streams
+      tags:
+      - settlement
+  /admin/v1/signatures:
+    get:
+      parameters:
+      - description: Only this business
+        in: query
+        name: app_id
+        type: integer
+      - description: Only this customer
+        in: query
+        name: customer_id
+        type: string
+      - description: Only this wallet address
+        in: query
+        name: wallet
+        type: string
+      - description: Only this purpose, such as trade, transfer, burn or reserve_proposal
+        in: query
+        name: purpose
+        type: string
+      - description: attempted, signed, failed, refused or proposed
+        in: query
+        name: outcome
+        type: string
+      - description: Only records at or after this RFC 3339 time
+        in: query
+        name: from
+        type: string
+      - description: Only records before this RFC 3339 time
+        in: query
+        name: to
+        type: string
+      - description: Page size
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-signing_RecordView'
+      security:
+      - BearerAuth: []
+      summary: List signature records
+      tags:
+      - staff
+  /admin/v1/unattributed/{id}/claim:
+    post:
+      consumes:
+      - application/json
+      description: Credits an unattributed transfer to the treasury of the business
+        it arrived for and marks it claimed. Keyed by the transfer, so repeating it
+        posts nothing new. Refused while a return of it could still pay, or once it
+        was returned. Admin only.
+      parameters:
+      - description: On-chain transfer id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Reason code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.reasonRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.postedView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Claim unattributed funds
+      tags:
+      - unattributed
+  /admin/v1/unattributed/{id}/return:
+    post:
+      consumes:
+      - application/json
+      description: Sends an unattributed transfer back to its sender from the chain's
+        2-of-3 reserve, sweeping it there first if needed. Asking twice starts one
+        return. Refused once the transfer was claimed. Admin only.
+      parameters:
+      - description: On-chain transfer id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Reason code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.reasonRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: The transfer was already claimed for a business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: Not allowed in the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Return unattributed funds
+      tags:
+      - unattributed
+  /admin/v1/unattributed/{id}/return/retry:
+    post:
+      consumes:
+      - application/json
+      description: Starts attempt number `attempt` (2 for the first retry) of a failed
+        unattributed return. Allowed only when every earlier attempt failed and its
+        reserve proposal is closed, so two returns can never both pay; repeating the
+        same attempt returns the same movement. Admin only.
+      parameters:
+      - description: On-chain transfer id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Attempt number and reason code
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/staffledger.retryRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The attempt already existed
+          schema:
+            $ref: '#/definitions/staffledger.retryView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/staffledger.retryView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: An earlier attempt has not failed, the attempt is not the next
+            one, or the transfer was claimed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: Not allowed in the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Retry a failed return
+      tags:
+      - unattributed
+  /healthz:
+    get:
+      description: Pings the database and names the chain network. Answers status
+        "degraded" while the business Redis is down and Postgres counts rate limits
+        in its place. Public; rate limited per client IP.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      summary: Health check
+      tags:
+      - health
+  /internal/v1/apps/{app_id}/customers/{id}/hyperliquid/sign:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Customer id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Packed action and nonce
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/signing.TradeSignBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/signing.TradeSignView'
+        "403":
+          description: Service token lacks the hyperliquid:sign scope
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Nonce already used for a different action
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: Not a trading action, a bad nonce, or outside the business's
+            trading rules (code trade_refused); code leverage_above_cap with X-Leverage-Asset
+            and X-Leverage-Cap when the account's leverage must be lowered first;
+            code builder_fee_mismatch with X-Builder-Address and X-Builder-Fee (both
+            absent when the order must carry no builder) when the order's builder
+            fee is not the customer's
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "423":
+          description: Business paused, customer not active, or the account has an
+            open reconciliation mismatch
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: The business is signing too quickly, or another order for this
+            customer is being signed; see Retry-After
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: Venue prices or leverage could not be read (code market_data_unavailable),
+            or the shared signing rate store is down (code unavailable); nothing was
+            signed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Sign a customer's Hyperliquid trading action
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/customers/{id}/solana/sign:
+    post:
+      consumes:
+      - application/json
+      description: 'Signs a Jupiter, Phoenix or World transaction with the customer''s
+        own wallet. The customer''s account must pay the fee and be the only signer,
+        every program must be compute budget, a token program, associated token or
+        one of the venue''s, and no token instruction outside a venue program may
+        be signed by the customer. A Jupiter or World order must name its market and
+        notional_usdc; a Phoenix order its market and leverage, and unless reduce_only
+        the notional_usdc it moves, which counts against the order and daily turnover
+        caps; a Phoenix transaction with neither is a cancel or collateral move. The
+        same message replays the same signature; the same request_id with another
+        message is refused. A Phoenix withdrawal names collateral {kind: withdraw,
+        amount in base units}: its one SPL approval, to the Ember state from the customer''s
+        own canonical-token account that its Ember withdraw converts, must be for
+        exactly that amount. A Phoenix registration may carry Phoenix''s onboarder
+        (PHOENIX_ONBOARDER) as a second signer when it only registers the customer''s
+        own trader account and has the onboarder grant it capabilities; the customer
+        signs first and the onboarder''s signature is left empty.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Customer id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Venue, account, unsigned transaction, request id and order
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/signing.SolanaSignBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/signing.SolanaSignView'
+        "400":
+          description: Malformed body, account or transaction encoding
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Service token lacks the solana:sign scope
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: The customer has no live account on this venue at that address
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: 'request_id_reused: the request id was used for another message;
+            conflict: the message was signed for another venue or account'
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: 'solana_tx_refused: the transaction breaks the venue''s rules;
+            trade_refused: the order is outside the business''s trading rules'
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "423":
+          description: Business paused, customer not active, or the account has an
+            open reconciliation mismatch
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: The business is signing too quickly, or another order for this
+            customer is being signed; see Retry-After
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The shared signing rate store is down (code unavailable); nothing
+            was signed
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Sign a customer's Solana venue transaction
+      tags:
+      - internal
+  /internal/v1/hyperliquid/accounts/{address}:
+    get:
+      description: 'Lets the routing service turn the account it trades for into the
+        business and customer the sign route needs, and tells it the builder and fee
+        the account''s orders must carry now (none when absent). The fee can change:
+        the sign route answers builder_fee_mismatch with the current terms.'
+      parameters:
+      - description: Hyperliquid account address
+        in: path
+        name: address
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/signing.TradingAccountView'
+        "403":
+          description: Service token lacks the hyperliquid:sign scope
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No customer has this Hyperliquid account
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Find the customer behind a Hyperliquid account
+      tags:
+      - internal
+  /internal/v1/solana/accounts/{address}:
+    get:
+      description: Lets the routing service turn the Solana account it trades for
+        into the business and customer the Solana sign route needs, the venues the
+        account is open on, and the spot fee in tenths of a basis point the customer's
+        Jupiter swaps carry now (0 for none).
+      parameters:
+      - description: Solana account address
+        in: path
+        name: address
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/signing.SolanaAccountView'
+        "403":
+          description: Service token lacks the solana:sign scope
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No customer has a Solana venue account at this address
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Find the customer behind a Solana account
+      tags:
+      - internal
+  /livez:
+    get:
+      description: Answers 200 while the process runs. Does not check the database.
+        Public.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Liveness probe
+      tags:
+      - health
+  /readyz:
+    get:
+      description: Pings the database and names the chain network. Answers status
+        "degraded" while the business Redis is down and Postgres counts rate limits
+        in its place. Public; rate limited per client IP.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      summary: Health check
+      tags:
+      - health
+  /v1/customers/{id}/allocations:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Customer id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Retry key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Amount in base units and the venue, hyperliquid by default
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/allocation.AmountBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Replay of an earlier request
+          schema:
+            $ref: '#/definitions/movement.View'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/movement.View'
+        "402":
+          description: Treasury too small
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Allocate to a customer
+      tags:
+      - allocations
+  /v1/customers/{id}/balance:
+    get:
+      parameters:
+      - description: Customer id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/allocation.Balance'
+      security:
+      - APIKeyAuth: []
+      summary: Customer balance
+      tags:
+      - allocations
+  /v1/customers/{id}/deallocations:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Customer id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Retry key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Amount in base units and the venue, hyperliquid by default
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/allocation.AmountBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Replay of an earlier request
+          schema:
+            $ref: '#/definitions/movement.View'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/movement.View'
+        "422":
+          description: Not withdrawable or not allocated
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Deallocate from a customer
+      tags:
+      - allocations
+  /v1/ledger/accounts/{id}/entries:
+    get:
+      description: One of the business's own ledger accounts' entries, newest first,
+        paged by entry sequence number.
+      parameters:
+      - description: Ledger account id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page (an entry seq)
+        in: query
+        name: after
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-staffledger_entryView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks ledger:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: List account entries
+      tags:
+      - ledger
+  /v1/ledger/transactions:
+    get:
+      description: The business's ledger transactions, newest first, each with only
+        the entries on the business's own accounts.
+      parameters:
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-staffledger_transactionView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks ledger:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: List ledger transactions
+      tags:
+      - ledger
+  /v1/movements:
+    get:
+      parameters:
+      - description: Only this customer's movements
+        in: query
+        name: customer_id
+        type: string
+      - description: Page size
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-movement_View'
+      security:
+      - APIKeyAuth: []
+      summary: List movements
+      tags:
+      - movements
+  /v1/movements/{id}:
+    get:
+      parameters:
+      - description: Movement id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/movement.View'
+      security:
+      - APIKeyAuth: []
+      summary: Get a movement
+      tags:
+      - movements
+  /v1/payout-destinations:
+    get:
+      parameters:
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-payout_DestinationView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks payouts:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: List payout destinations
+      tags:
+      - payouts
+    post:
+      consumes:
+      - application/json
+      description: Adds a bank (by provider reference) or USDC destination. A new
+        destination waits 24 hours before payouts to it are paid, and the business
+        owners are emailed.
+      parameters:
+      - description: Destination
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/payout.destinationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The destination already existed
+          schema:
+            $ref: '#/definitions/payout.DestinationView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/payout.DestinationView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key is not a secret key or lacks payouts:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Add a payout destination
+      tags:
+      - payouts
+  /v1/payout-destinations/{id}:
+    delete:
+      description: Removing twice returns the removed destination. Refused while a
+        payout to the destination is still open.
+      parameters:
+      - description: Payout destination id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.DestinationView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key is not a secret key or lacks payouts:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: A payout to this destination is still open
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Remove a payout destination
+      tags:
+      - payouts
+    get:
+      parameters:
+      - description: Payout destination id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.DestinationView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks payouts:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Get a payout destination
+      tags:
+      - payouts
+  /v1/payouts:
+    get:
+      parameters:
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-payout_PayoutView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks payouts:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: List payouts
+      tags:
+      - payouts
+    post:
+      consumes:
+      - application/json
+      description: Pays the business out of its treasury or fee revenue to one of
+        its destinations. The amount and fee are held at once; the payout is sent
+        from the till within its limit, otherwise from the reserve after the signers
+        approve.
+      parameters:
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Destination, source, asset and amount
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/payout.payoutRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Replay of an earlier request
+          schema:
+            $ref: '#/definitions/payout.PayoutView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/payout.PayoutView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "402":
+          description: Treasury or fee revenue too small
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key is not a secret key or lacks payouts:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: Not allowed in the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Create a payout
+      tags:
+      - payouts
+  /v1/payouts/{id}:
+    get:
+      parameters:
+      - description: Payout id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.PayoutView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks payouts:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Get a payout
+      tags:
+      - payouts
+  /v1/referral-rewards:
+    get:
+      description: Oldest first. Filter by recipient (customer_id), link (referral_id)
+        or status (pending, payable, paid, released, cancelled). Amounts are USDC
+        base units.
+      parameters:
+      - description: Recipient customer id
+        in: query
+        name: customer_id
+        type: string
+      - description: Referral link id
+        in: query
+        name: referral_id
+        type: string
+      - description: Reward status
+        in: query
+        name: status
+        type: string
+      - description: Page size, at most 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-referral_Reward'
+        "403":
+          description: Key lacks referral:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: List referral rewards
+      tags:
+      - referrals
+  /v1/referral-rewards/{id}:
+    get:
+      parameters:
+      - description: Reward id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/referral.Reward'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Get a referral reward
+      tags:
+      - referrals
+  /v1/referral-rewards/{id}/cancel:
+    post:
+      description: 'Only while the reward is pending (inside its holding period).
+        Safe to repeat: cancelling a cancelled reward returns it.'
+      parameters:
+      - description: Reward id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Retry key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/referral.Reward'
+        "409":
+          description: No longer cancellable
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Cancel a referral reward
+      tags:
+      - referrals
+  /v1/referral-rewards/{id}/paid:
+    post:
+      consumes:
+      - application/json
+      description: 'For a business that pays its customers itself (payout mode business):
+        the reward must be released. Safe to repeat.'
+      parameters:
+      - description: Reward id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Retry key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The business's own payment reference
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/referral.MarkPaidBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/referral.Reward'
+        "409":
+          description: Not released to the business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Mark a referral reward paid
+      tags:
+      - referrals
+  /v1/signatures:
+    get:
+      parameters:
+      - description: Only this customer
+        in: query
+        name: customer_id
+        type: string
+      - description: Only this wallet address
+        in: query
+        name: wallet
+        type: string
+      - description: Only this purpose, such as trade, transfer or burn
+        in: query
+        name: purpose
+        type: string
+      - description: attempted, signed, failed, refused or proposed
+        in: query
+        name: outcome
+        type: string
+      - description: Only records at or after this RFC 3339 time
+        in: query
+        name: from
+        type: string
+      - description: Only records before this RFC 3339 time
+        in: query
+        name: to
+        type: string
+      - description: Page size
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-signing_RecordView'
+      security:
+      - APIKeyAuth: []
+      summary: List signature records
+      tags:
+      - signatures
+  /v1/treasury:
+    get:
+      description: The business's spendable treasury, fee revenue and what is held
+        for payouts, per unit.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.treasuryReply'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks treasury:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Treasury balances
+      tags:
+      - treasury
+  /v1/treasury/deposit-addresses:
+    get:
+      description: Returns the business's live USDC deposit addresses (Base and Solana).
+        Nothing is created here; POST makes missing ones. Anything other than USDC
+        sent to an address is held as unattributed.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/provisioning.DepositAddressList'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: List deposit addresses
+      tags:
+      - treasury
+    post:
+      description: 'Makes the business''s USDC deposit address on every offered chain
+        that has none yet, and returns them all. Safe to repeat: an existing address
+        is returned as it is.'
+      parameters:
+      - description: Retry key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/provisioning.DepositAddressList'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks treasury:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: Create deposit addresses
+      tags:
+      - treasury
+  /v1/treasury/unattributed:
+    get:
+      description: Transfers that reached one of the business's addresses but were
+        not credited, newest first. Staff claim or return them.
+      parameters:
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-deposit_UnattributedView'
+        "401":
+          description: Missing or invalid API key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key lacks treasury:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - APIKeyAuth: []
+      summary: List unattributed transfers
+      tags:
+      - treasury
+  /webhooks/fiat/{provider}:
+    post:
+      consumes:
+      - application/json
+      description: Signed by the provider named in the URL; an unknown provider or
+        a bad signature is refused before anything is written. Replays of the same
+        event change nothing.
+      parameters:
+      - description: Fiat provider name
+        in: path
+        name: provider
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Signature or body rejected
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Unknown provider
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      summary: Fiat provider webhook
+      tags:
+      - webhooks
+securityDefinitions:
+  APIKeyAuth:
+    description: 'API key: "Bearer <key_id>.<secret>" for secret keys, "Bearer <key_id>"
+      for publishable keys.'
+    in: header
+    name: Authorization
+    type: apiKey
+  ServiceAuth:
+    description: 'Service JWT: "Bearer <token>".'
+    in: header
+    name: Authorization
+    type: apiKey
+  StaffAuth:
+    description: 'Platform staff JWT: "Bearer <token>", the Stytch staff project''s
+      session JWT in production.'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

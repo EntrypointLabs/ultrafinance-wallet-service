@@ -1,0 +1,2 @@
+// model.Amount is sent and read as a decimal string of whole base units.
+replace github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model.Amount string

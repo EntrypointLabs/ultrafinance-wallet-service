@@ -1,0 +1,492 @@
+// Runs the staff ledger operations against a real database, each from several replicas at once with the same
+// request: an equity contribution, a reserve withdrawal and its reversal, a freeze, an unattributed claim and a
+// reconciliation fix each post once and are audited once. A claim and a return of one transfer never both happen,
+// and a completed return that cannot be posted waits without holding up the others. Then the business statement
+// routes show only the calling app's balances, transactions and entries, paged newest first.
+
+package staffledger_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	kitkey "github.com/EntrypointLabs/ultrafinance-kit/apikey"
+	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zaptest"
+
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/staffledger"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/transit"
+)
+
+// replicas is how many copies of each request run at once.
+const replicas = 4
+
+// together runs fn from replicas goroutines at once and returns every id they got back.
+func together(t *testing.T, fn func() (uuid.UUID, error)) []uuid.UUID {
+	t.Helper()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var ids []uuid.UUID
+	for range replicas {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, err := fn()
+			mu.Lock()
+			defer mu.Unlock()
+			require.NoError(t, err)
+			ids = append(ids, id)
+		}()
+	}
+	wg.Wait()
+	return ids
+}
+
+// requireSame fails unless every id is the same one.
+func requireSame(t *testing.T, ids []uuid.UUID) uuid.UUID {
+	t.Helper()
+	for _, id := range ids {
+		require.Equal(t, ids[0], id)
+	}
+	return ids[0]
+}
+
+// auditCount returns how many audit events with the given action exist.
+func auditCount(t *testing.T, d testdb.DB, action string) int64 {
+	t.Helper()
+	n, err := d.Admin.NewSelect().Table("audit_event").Where("action = ?", action).Count(context.Background())
+	require.NoError(t, err)
+	return n
+}
+
+// balance returns an account's ledger balance as text.
+func balance(t *testing.T, d testdb.DB, id uuid.UUID) string {
+	t.Helper()
+	b, err := ledger.Balance(context.Background(), d.Admin, id)
+	require.NoError(t, err)
+	return b.String()
+}
+
+// insert writes one fixture row as the superuser and reads back what the database filled in.
+func insert(t *testing.T, d testdb.DB, row any) {
+	t.Helper()
+	_, err := d.Admin.NewInsert().Model(row).Returning("*").Exec(context.Background())
+	require.NoError(t, err)
+}
+
+// TestStaffOperations checks every staff posting is exactly-once under concurrent replicas.
+func TestStaffOperations(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	assets := testdb.Seed(t, d.Admin)
+	staff := testdb.PlatformUser(t, d.Admin, "admin")
+	actor := audit.Actor{Type: audit.ActorPlatformUser, ID: staff.ID.String()}
+	svc := staffledger.NewService(d.Platform, d.Reconciler.DB, nil, nil)
+
+	reserve := model.PlatformWallet{
+		Role: "reserve", ChainID: testdb.ChainBase, Custody: "safe", Label: "base reserve", Address: ledger.Ptr("0x00000000000000000000000000000000000000aa"),
+		Threshold: ledger.Ptr(int16(2)), DeploySalt: ledger.Ptr("salt"), Status: "active",
+	}
+	insert(t, d, &reserve)
+	holding, err := ledger.EnsureAccount(ctx, d.Platform, ledger.AccountKey{Kind: ledger.AccountWalletHolding, Unit: "USDC", AssetID: &assets.USDCBase, PlatformWalletID: &reserve.ID})
+	require.NoError(t, err)
+
+	t.Run("equity contribution posts once", func(t *testing.T) {
+		in := map[string]any{"platform_wallet_id": reserve.ID, "asset_id": assets.USDCBase, "amount": "100000000", "reason_code": "seed"}
+		ids := together(t, func() (uuid.UUID, error) {
+			return svc.Contribute(ctx, actor, staff.ID, "seed-1", equity(t, in))
+		})
+		requireSame(t, ids)
+		require.Equal(t, "100000000", balance(t, d, holding.ID))
+		require.Equal(t, int64(1), auditCount(t, d, "ledger.equity_contribution"))
+	})
+
+	var withdrawal uuid.UUID
+	t.Run("reserve withdrawal posts once", func(t *testing.T) {
+		in := map[string]any{"platform_wallet_id": reserve.ID, "asset_id": assets.USDCBase, "amount": "30000000", "source": "equity", "reason_code": "draw", "external_ref": "0xabc"}
+		ids := together(t, func() (uuid.UUID, error) {
+			return svc.Withdraw(ctx, actor, staff.ID, "draw-1", withdrawalOf(t, in))
+		})
+		withdrawal = requireSame(t, ids)
+		require.Equal(t, "70000000", balance(t, d, holding.ID))
+	})
+
+	t.Run("reversal mirrors the original once", func(t *testing.T) {
+		ids := together(t, func() (uuid.UUID, error) {
+			return svc.Reverse(ctx, actor, staff.ID, withdrawal, "mistake")
+		})
+		requireSame(t, ids)
+		require.Equal(t, "100000000", balance(t, d, holding.ID))
+		require.Equal(t, int64(1), auditCount(t, d, "ledger.reversal"))
+	})
+
+	t.Run("freeze is recorded once and blocks postings", func(t *testing.T) {
+		together(t, func() (uuid.UUID, error) {
+			a, err := svc.SetAccountStatus(ctx, actor, holding.ID, "frozen", "investigation")
+			return a.ID, err
+		})
+		require.Equal(t, int64(1), auditCount(t, d, "ledger.account_status"))
+		in := map[string]any{"platform_wallet_id": reserve.ID, "asset_id": assets.USDCBase, "amount": "1", "reason_code": "seed"}
+		_, err := svc.Contribute(ctx, actor, staff.ID, "seed-2", equity(t, in))
+		require.ErrorIs(t, err, ledger.ErrAccountNotOpen)
+		_, err = svc.SetAccountStatus(ctx, actor, holding.ID, "open", "cleared")
+		require.NoError(t, err)
+	})
+
+	t.Run("unattributed claim credits the treasury once", func(t *testing.T) {
+		app := testdb.App(t, d.Admin)
+		deposit := model.BusinessDepositAddress{AppID: app.AppID, ChainID: testdb.ChainBase, Address: "0x00000000000000000000000000000000000000bb", PrivyWalletID: uuid.NewString()}
+		insert(t, d, &deposit)
+		transfer := model.OnchainTransfer{
+			ChainID: testdb.ChainBase, TxHash: "0x" + uuid.NewString(), BlockNumber: 1, BlockHash: "0x1", AssetID: &assets.USDCBase,
+			Amount: model.NewAmount(7_000_000), FromAddress: "0x00000000000000000000000000000000000000cc", ToAddress: deposit.Address,
+			AppID: &app.AppID, DepositAddressID: &deposit.ID, Attribution: "unattributed", Status: "confirmed", ConfirmedAt: ledger.Ptr(time.Now()),
+		}
+		insert(t, d, &transfer)
+		depositHolding, err := ledger.EnsureAccount(ctx, d.App, ledger.AccountKey{Kind: ledger.AccountWalletHolding, Unit: "USDC", AssetID: &assets.USDCBase, AppID: &app.AppID, DepositAddressID: &deposit.ID})
+		require.NoError(t, err)
+		unattributed, err := ledger.EnsureAccount(ctx, d.App, ledger.AccountKey{Kind: ledger.AccountUnattributed, Unit: "USDC", AppID: &app.AppID})
+		require.NoError(t, err)
+		_, err = ledger.Post(ctx, d.App, ledger.PostRequest{
+			Kind: ledger.KindUnattributedReceipt, AppID: &app.AppID, OnchainTransferID: &transfer.ID,
+			IdempotencyKey: ledger.Key(ledger.KindUnattributedReceipt, transfer.ID),
+			Entries: []ledger.Entry{
+				{AccountID: depositHolding.ID, Direction: ledger.Debit, Amount: transfer.Amount},
+				{AccountID: unattributed.ID, Direction: ledger.Credit, Amount: transfer.Amount},
+			},
+		})
+		require.NoError(t, err)
+		ids := together(t, func() (uuid.UUID, error) {
+			return svc.Claim(ctx, actor, staff.ID, transfer.ID, "customer_confirmed")
+		})
+		requireSame(t, ids)
+		require.Equal(t, "0", balance(t, d, unattributed.ID))
+		treasury, err := ledger.EnsureAccount(ctx, d.App, ledger.AccountKey{Kind: ledger.AccountBusinessTreasury, Unit: "USDC", AppID: &app.AppID})
+		require.NoError(t, err)
+		require.Equal(t, "7000000", balance(t, d, treasury.ID))
+		require.Equal(t, int64(1), auditCount(t, d, "ledger.unattributed_claim"))
+		require.Equal(t, transit.AttributionClaimed, attribution(t, d, transfer.ID))
+	})
+
+	t.Run("reconciliation fix posts once and links the result", func(t *testing.T) {
+		run := model.ReconciliationRun{Scope: "all", Status: "mismatch", FinishedAt: ledger.Ptr(time.Now())}
+		insert(t, d, &run)
+		result := model.ReconciliationResult{
+			ReconciliationRunID: run.ID, LedgerAccountID: holding.ID, ChainID: testdb.ChainBase, Address: *reserve.Address,
+			AssetID: assets.USDCBase, BlockNumber: 9, LedgerBalance: model.NewAmount(100_000_000), OnchainBalance: model.NewAmount(120_000_000),
+			Status: "mismatch",
+		}
+		_, err := d.Admin.NewInsert().Model(&result).Returning("id").Exec(ctx)
+		require.NoError(t, err)
+		ids := together(t, func() (uuid.UUID, error) {
+			r, err := svc.Resolve(ctx, actor, staff.ID, result.ID, resolveOf(t))
+			if err != nil || r.ResolutionTransactionID == nil {
+				return uuid.Nil, err
+			}
+			return *r.ResolutionTransactionID, nil
+		})
+		requireSame(t, ids)
+		require.Equal(t, "120000000", balance(t, d, holding.ID))
+		require.Equal(t, int64(1), auditCount(t, d, "ledger.reconciliation_adjustment"))
+	})
+
+	testdb.LedgerBalanced(t, d)
+}
+
+// attribution reads a transfer's attribution.
+func attribution(t *testing.T, d testdb.DB, id uuid.UUID) string {
+	t.Helper()
+	var got string
+	require.NoError(t, d.Admin.NewSelect().Table("onchain_transfer").Column("attribution").Where("id = ?", id).Scan(context.Background(), &got))
+	return got
+}
+
+// unattributedFixture is a business, a Base reserve and the staff member acting on stray coins that reach it.
+type unattributedFixture struct {
+	d       testdb.DB
+	assets  testdb.Assets
+	app     model.App
+	reserve model.PlatformWallet
+	staff   model.PlatformUser
+	actor   audit.Actor
+	svc     *staffledger.Service
+}
+
+// newUnattributedFixture builds the fixture with a staff service that starts returns through the transit package.
+func newUnattributedFixture(t *testing.T) unattributedFixture {
+	t.Helper()
+	d := testdb.New(t)
+	f := unattributedFixture{d: d, assets: testdb.Seed(t, d.Admin), app: testdb.App(t, d.Admin), staff: testdb.PlatformUser(t, d.Admin, "admin")}
+	f.actor = audit.Actor{Type: audit.ActorPlatformUser, ID: f.staff.ID.String()}
+	f.reserve = model.PlatformWallet{
+		Role: "reserve", ChainID: testdb.ChainBase, Custody: "safe", Label: "base reserve", Address: ledger.Ptr("0x00000000000000000000000000000000000000aa"),
+		Threshold: ledger.Ptr(int16(2)), DeploySalt: ledger.Ptr("salt"), Status: "active",
+	}
+	insert(t, d, &f.reserve)
+	f.svc = staffledger.NewService(d.Platform, d.Reconciler.DB, nil, transit.NewReturns(d.App.DB))
+	return f
+}
+
+// stray records an unattributed arrival of amount at the reserve for the business, with its unattributed_receipt.
+func (f unattributedFixture) stray(t *testing.T, amount int64) model.OnchainTransfer {
+	t.Helper()
+	ctx := context.Background()
+	transfer := model.OnchainTransfer{
+		ChainID: testdb.ChainBase, TxHash: "0x" + uuid.NewString(), BlockNumber: 1, BlockHash: "0x1", AssetID: &f.assets.USDCBase,
+		Amount: model.NewAmount(amount), FromAddress: "0x00000000000000000000000000000000000000cc", ToAddress: *f.reserve.Address,
+		AppID: &f.app.AppID, PlatformWalletID: &f.reserve.ID, Attribution: "unattributed", Status: "confirmed", ConfirmedAt: ledger.Ptr(time.Now()),
+	}
+	insert(t, f.d, &transfer)
+	holding, err := ledger.EnsureAccount(ctx, f.d.App, ledger.AccountKey{Kind: ledger.AccountWalletHolding, Unit: "USDC", AssetID: &f.assets.USDCBase, PlatformWalletID: &f.reserve.ID})
+	require.NoError(t, err)
+	unattributed, err := ledger.EnsureAccount(ctx, f.d.App, ledger.AccountKey{Kind: ledger.AccountUnattributed, Unit: "USDC", AppID: &f.app.AppID})
+	require.NoError(t, err)
+	_, err = ledger.Post(ctx, f.d.App, ledger.PostRequest{
+		Kind: ledger.KindUnattributedReceipt, AppID: &f.app.AppID, OnchainTransferID: &transfer.ID,
+		IdempotencyKey: ledger.Key(ledger.KindUnattributedReceipt, transfer.ID),
+		Entries: []ledger.Entry{
+			{AccountID: holding.ID, Direction: ledger.Debit, Amount: transfer.Amount},
+			{AccountID: unattributed.ID, Direction: ledger.Credit, Amount: transfer.Amount},
+		},
+	})
+	require.NoError(t, err)
+	return transfer
+}
+
+// claimed reports whether the transfer's claim was posted.
+func (f unattributedFixture) claimed(t *testing.T, id uuid.UUID) bool {
+	t.Helper()
+	ok, err := f.d.Admin.NewSelect().Table("ledger_transaction").Where("idempotency_key = ?", ledger.Key(ledger.KindUnattributedClaim, id)).Exists(context.Background())
+	require.NoError(t, err)
+	return ok
+}
+
+// returning reports whether a return movement was made for the transfer.
+func (f unattributedFixture) returning(t *testing.T, id uuid.UUID) bool {
+	t.Helper()
+	ok, err := f.d.Admin.NewSelect().Table("movement").Where("return_onchain_transfer_id = ?", id).Exists(context.Background())
+	require.NoError(t, err)
+	return ok
+}
+
+// TestClaimOrReturnNeverBoth races claims against returns of the same transfer and checks each order is refused once the other happened.
+func TestClaimOrReturnNeverBoth(t *testing.T) {
+	f := newUnattributedFixture(t)
+	ctx := context.Background()
+
+	t.Run("racing claims and returns: exactly one kind wins", func(t *testing.T) {
+		for range 5 {
+			transfer := f.stray(t, 1_000_000)
+			errs := make([]error, 2*replicas)
+			var wg sync.WaitGroup
+			for i := range replicas {
+				wg.Go(func() { _, errs[2*i] = f.svc.Claim(ctx, f.actor, f.staff.ID, transfer.ID, "customer_confirmed") })
+				wg.Go(func() { errs[2*i+1] = f.svc.RequestReturn(ctx, f.actor, f.staff.ID, transfer.ID, "wrong address") })
+			}
+			wg.Wait()
+			for _, err := range errs {
+				if err != nil {
+					require.ErrorIs(t, err, store.ErrConflict)
+				}
+			}
+			claimed, returning := f.claimed(t, transfer.ID), f.returning(t, transfer.ID)
+			require.NotEqual(t, claimed, returning, "a transfer must be claimed or returned, never both or neither")
+			if claimed {
+				require.Equal(t, transit.AttributionClaimed, attribution(t, f.d, transfer.ID))
+			}
+		}
+	})
+
+	t.Run("a claimed transfer cannot be returned", func(t *testing.T) {
+		transfer := f.stray(t, 2_000_000)
+		_, err := f.svc.Claim(ctx, f.actor, f.staff.ID, transfer.ID, "customer_confirmed")
+		require.NoError(t, err)
+		require.ErrorIs(t, f.svc.RequestReturn(ctx, f.actor, f.staff.ID, transfer.ID, "wrong address"), transit.ErrAlreadyClaimed)
+		require.False(t, f.returning(t, transfer.ID))
+	})
+
+	t.Run("a transfer being returned cannot be claimed until the return failed", func(t *testing.T) {
+		transfer := f.stray(t, 3_000_000)
+		require.NoError(t, f.svc.RequestReturn(ctx, f.actor, f.staff.ID, transfer.ID, "wrong address"))
+		_, err := f.svc.Claim(ctx, f.actor, f.staff.ID, transfer.ID, "customer_confirmed")
+		require.ErrorIs(t, err, staffledger.ErrReturnInProgress)
+		require.False(t, f.claimed(t, transfer.ID))
+		_, err = f.d.Admin.NewUpdate().Table("movement").Set("status = 'failed'").Where("return_onchain_transfer_id = ?", transfer.ID).Exec(ctx)
+		require.NoError(t, err)
+		_, err = f.svc.Claim(ctx, f.actor, f.staff.ID, transfer.ID, "customer_confirmed")
+		require.NoError(t, err)
+		_, _, err = f.svc.RetryReturn(ctx, f.actor, transfer.ID, 2, "retry")
+		require.ErrorIs(t, err, transit.ErrAlreadyClaimed)
+	})
+
+	testdb.LedgerBalanced(t, f.d)
+}
+
+// TestPostReturnsSkipsFailingReturn checks a completed return that cannot be posted waits out its delay while the return behind it is posted.
+func TestPostReturnsSkipsFailingReturn(t *testing.T) {
+	f := newUnattributedFixture(t)
+	ctx := context.Background()
+	orphan := f.stray(t, 1_000_000)
+	stuck := model.Movement{
+		AppID: &f.app.AppID, Kind: transit.KindUnattributedReturn, AssetID: f.assets.USDCBase, Amount: orphan.Amount, Route: transit.RouteSameChain,
+		FromPlatformWalletID: &f.reserve.ID, ToExternalAddress: &orphan.FromAddress, ReturnOnchainTransferID: &orphan.ID,
+		Status: "completed", IdempotencyKey: transit.ReturnKey(orphan.ID), CompletedAt: ledger.Ptr(time.Now().Add(-time.Hour)),
+	}
+	insert(t, f.d, &stuck)
+	good := f.stray(t, 2_000_000)
+	require.NoError(t, f.svc.RequestReturn(ctx, f.actor, f.staff.ID, good.ID, "wrong address"))
+	_, err := f.d.Admin.NewUpdate().Table("movement").Set("status = 'completed'").Set("completed_at = now()").
+		Where("idempotency_key = ?", transit.ReturnKey(good.ID)).Exec(ctx)
+	require.NoError(t, err)
+
+	posted, err := f.svc.PostReturns(ctx)
+	require.ErrorIs(t, err, staffledger.ErrNoReturnRequest)
+	require.Equal(t, 1, posted)
+	posted, err = f.svc.PostReturns(ctx)
+	require.NoError(t, err)
+	require.Zero(t, posted)
+	var attempts int
+	require.NoError(t, f.d.Admin.NewSelect().Table("work_backoff").Column("attempts").Where("work_key = ?", "return_post:"+stuck.ID.String()).Scan(ctx, &attempts))
+	require.Equal(t, 1, attempts)
+	require.False(t, f.claimed(t, orphan.ID))
+	testdb.LedgerBalanced(t, f.d)
+}
+
+// equity decodes a request body into the equity contribution input the service takes.
+func equity(t *testing.T, in map[string]any) staffledger.EquityInput {
+	t.Helper()
+	var out staffledger.EquityInput
+	decode(t, in, &out)
+	return out
+}
+
+// withdrawalOf decodes a request body into the withdrawal input the service takes.
+func withdrawalOf(t *testing.T, in map[string]any) staffledger.WithdrawalInput {
+	t.Helper()
+	var out staffledger.WithdrawalInput
+	decode(t, in, &out)
+	return out
+}
+
+// resolveOf returns a reconciliation fix input.
+func resolveOf(t *testing.T) staffledger.ResolveInput {
+	t.Helper()
+	var out staffledger.ResolveInput
+	decode(t, map[string]any{"reason_code": "chain_is_right", "note": "deposit missed by the reader"}, &out)
+	return out
+}
+
+// decode turns a map into a typed value through JSON, the way a request body arrives.
+func decode(t *testing.T, in map[string]any, out any) {
+	t.Helper()
+	raw, err := json.Marshal(in)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, out))
+}
+
+// TestRunByID reads a reconciliation run and the holdings it skipped back by its id and answers not found for an unknown one.
+func TestRunByID(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	svc := staffledger.NewService(d.Platform, d.Reconciler.DB, nil, nil)
+	run := model.ReconciliationRun{Scope: "all"}
+	insert(t, d, &run)
+	got, err := svc.Run(ctx, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, run.ID, got.ID)
+	require.Equal(t, "running", got.Status)
+	_, err = svc.Run(ctx, uuid.New())
+	require.ErrorIs(t, err, store.ErrNotFound)
+	skipped := model.ReconciliationSkip{ReconciliationRunID: run.ID, LedgerAccountID: uuid.New(), Reason: "phoenix: status 500"}
+	insert(t, d, &skipped)
+	skips, err := svc.Skips(ctx, run.ID)
+	require.NoError(t, err)
+	require.Len(t, skips, 1)
+	require.Equal(t, "phoenix: status 500", skips[0].Reason)
+}
+
+// TestStatements checks the business routes show only the caller's own ledger, paged newest first.
+func TestStatements(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	d := testdb.New(t)
+	assets := testdb.Seed(t, d.Admin)
+	mine := testdb.App(t, d.Admin)
+	other := testdb.App(t, d.Admin)
+	treasury := testdb.FundTreasury(t, d, mine, assets.USDCBase, model.NewAmount(1_000_000))
+	testdb.FundTreasury(t, d, mine, assets.USDCBase, model.NewAmount(2_000_000))
+	otherTreasury := testdb.FundTreasury(t, d, other, assets.USDCBase, model.NewAmount(9_000_000))
+
+	engine := gin.New()
+	deps := httpapi.Deps{DB: d.App, Log: zaptest.NewLogger(t), Errors: httpapi.NewErrorMapper()}
+	key := kitkey.Row{AppID: mine.AppID, Kind: kitkey.KindSecret, Scopes: []string{kitkey.ScopeTreasuryRead, kitkey.ScopeLedgerRead}}
+	routes := httpapi.Routes{API: engine.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key})), Admin: engine.Group("/admin/v1"), Internal: engine.Group("/internal/v1")}
+	staffledger.Module(staffledger.Config{
+		Platform: d.Platform,
+		AppOf:    func(*gin.Context) (int, error) { return mine.AppID, nil },
+		StaffOf:  func(*gin.Context) (uuid.UUID, error) { return uuid.Nil, nil },
+	})(deps, routes)
+
+	get := func(path string, out any) int {
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if out != nil {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), out))
+		}
+		return w.Code
+	}
+
+	var tr struct {
+		Balances []struct {
+			Unit     string `json:"unit"`
+			Treasury string `json:"treasury"`
+		} `json:"balances"`
+	}
+	require.Equal(t, http.StatusOK, get("/v1/treasury", &tr))
+	require.Len(t, tr.Balances, 1)
+	require.Equal(t, "3000000", tr.Balances[0].Treasury)
+
+	var txs struct {
+		Items []struct {
+			Kind    string            `json:"kind"`
+			Entries []json.RawMessage `json:"entries"`
+		} `json:"items"`
+		Next string `json:"next"`
+	}
+	require.Equal(t, http.StatusOK, get("/v1/ledger/transactions?limit=1", &txs))
+	require.Len(t, txs.Items, 1)
+	require.Len(t, txs.Items[0].Entries, 1)
+	require.NotEmpty(t, txs.Next)
+	next := txs.Next
+	txs.Next = ""
+	require.Equal(t, http.StatusOK, get("/v1/ledger/transactions?limit=1&after="+next, &txs))
+	require.Len(t, txs.Items, 1)
+	require.Empty(t, txs.Next)
+
+	var entries struct {
+		Items []struct {
+			Amount string `json:"amount"`
+		} `json:"items"`
+		Next string `json:"next"`
+	}
+	require.Equal(t, http.StatusOK, get("/v1/ledger/accounts/"+treasury.ID.String()+"/entries?limit=1", &entries))
+	require.Equal(t, "2000000", entries.Items[0].Amount)
+	require.Equal(t, http.StatusOK, get("/v1/ledger/accounts/"+treasury.ID.String()+"/entries?limit=1&after="+entries.Next, &entries))
+	require.Equal(t, "1000000", entries.Items[0].Amount)
+	require.Equal(t, http.StatusNotFound, get("/v1/ledger/accounts/"+otherTreasury.ID.String()+"/entries", nil))
+
+	testdb.LedgerBalanced(t, d)
+}

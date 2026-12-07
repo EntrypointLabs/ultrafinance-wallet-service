@@ -1,0 +1,157 @@
+# CI for the wallet service: gofmt, build, vet, tests against Postgres 18, swagger drift, docker build and govulncheck.
+# go.mod replaces the kit, routing and vendoring modules with sibling folders (../ultrafinance-kit,
+# ../Ultrafinance-routing-service, ../ultrafinance-vendoring-service), so every job checks this repo out into a
+# subfolder and the three others next to it, the same layout as on a laptop and in the Dockerfile.
+# The tests need no role setup: the migrations create uf_app, uf_platform and uf_reconciler, and internal/testdb
+# creates its own login roles, as the postgres superuser the service container provides.
+#
+# Repository settings this workflow needs:
+#   secrets.KIT_TOKEN           read-only token (fine-grained PAT or GitHub App token, Contents: read) that can read the
+#                               private kit, routing and vendoring repos.
+#   vars.KIT_REPOSITORY         optional, owner/name of the kit repo; defaults to <this repo's owner>/ultrafinance-kit.
+#   vars.ROUTING_REPOSITORY     optional, owner/name of the routing repo; defaults to <this repo's owner>/Ultrafinance-routing-service.
+#   vars.VENDORING_REPOSITORY   optional, owner/name of the vendoring repo; defaults to <this repo's owner>/ultrafinance-vendoring-service.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIT_REPOSITORY: ${{ vars.KIT_REPOSITORY || format('{0}/ultrafinance-kit', github.repository_owner) }}
+  ROUTING_REPOSITORY: ${{ vars.ROUTING_REPOSITORY || format('{0}/Ultrafinance-routing-service', github.repository_owner) }}
+  VENDORING_REPOSITORY: ${{ vars.VENDORING_REPOSITORY || format('{0}/ultrafinance-vendoring-service', github.repository_owner) }}
+
+jobs:
+  check:
+    name: Format, build, vet, test, swagger
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ultrafinance-wallet-service
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - &checkout-service
+        name: Check out service
+        uses: actions/checkout@v7
+        with:
+          path: ultrafinance-wallet-service
+          persist-credentials: false
+      - &checkout-kit
+        name: Check out kit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.KIT_REPOSITORY }}
+          token: ${{ secrets.KIT_TOKEN }}
+          path: ultrafinance-kit
+          persist-credentials: false
+      - &checkout-routing
+        name: Check out routing service
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.ROUTING_REPOSITORY }}
+          token: ${{ secrets.KIT_TOKEN }}
+          path: Ultrafinance-routing-service
+          persist-credentials: false
+      - &checkout-vendoring
+        name: Check out vendoring service
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.VENDORING_REPOSITORY }}
+          token: ${{ secrets.KIT_TOKEN }}
+          path: ultrafinance-vendoring-service
+          persist-credentials: false
+      - &setup-go
+        name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ultrafinance-wallet-service/go.mod
+          cache-dependency-path: ultrafinance-wallet-service/go.sum
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files are not gofmt-formatted:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        env:
+          POSTGRES_TEST_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+        run: go test -count=1 -p 1 ./...
+
+      - name: Install the swag version pinned in the Makefile
+        run: |
+          swag="$(grep -oE 'github.com/swaggo/swag/cmd/swag@v[0-9.]+' Makefile)"
+          test -n "$swag"
+          go install "$swag"
+
+      - name: Swagger docs are up to date
+        run: |
+          make swagger
+          if [ -n "$(git status --porcelain -- docs/)" ]; then
+            echo "::error::docs/ is stale; run make swagger and commit the result."
+            git status --porcelain -- docs/
+            git diff -- docs/
+            exit 1
+          fi
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout-service
+      - *checkout-kit
+      - *checkout-routing
+      - *checkout-vendoring
+      - name: Build image
+        run: docker build -f ultrafinance-wallet-service/Dockerfile -t ultrafinance-wallet-service:ci .
+
+  govulncheck:
+    name: govulncheck (non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: ultrafinance-wallet-service
+    steps:
+      - *checkout-service
+      - *checkout-kit
+      - *checkout-routing
+      - *checkout-vendoring
+      - *setup-go
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

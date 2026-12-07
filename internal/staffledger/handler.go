@@ -1,0 +1,626 @@
+// HTTP handlers for the staff ledger routes and the business statement routes. Each reads who is calling
+// through the functions it was given, reads the id and body, calls the service and writes the reply. Staff
+// postings that have no natural source id take the Idempotency-Key header as the source of their ledger key.
+
+package staffledger
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/reconcile"
+)
+
+// These are the URL parameters and headers the routes read.
+const (
+	idParam           = "id"
+	idempotencyHeader = "Idempotency-Key"
+	maxKeyLength      = 255
+)
+
+// AppOf returns the app id of the business making an API request.
+type AppOf func(c *gin.Context) (int, error)
+
+// StaffOf returns the platform_user id of the staff member making an admin request.
+type StaffOf func(c *gin.Context) (uuid.UUID, error)
+
+// handler serves the staff ledger and business statement routes.
+type handler struct {
+	d          httpapi.Deps
+	svc        *Service
+	statements *Statements
+	appOf      AppOf
+	staffOf    StaffOf
+}
+
+// staff returns the calling staff member and the audit actor for them.
+func (h handler) staff(c *gin.Context) (uuid.UUID, audit.Actor, error) {
+	id, err := h.staffOf(c)
+	if err != nil {
+		return uuid.Nil, audit.Actor{}, err
+	}
+	return id, audit.Actor{Type: audit.ActorPlatformUser, ID: id.String()}, nil
+}
+
+// StaffFromRequest returns the staff member the route's role check loaded, refusing when there is none.
+func StaffFromRequest(c *gin.Context) (uuid.UUID, error) {
+	user, ok := httpapi.StaffFrom(c)
+	if !ok {
+		return uuid.Nil, auth.ErrForbidden
+	}
+	return user.ID, nil
+}
+
+// idempotencyKey reads the required Idempotency-Key header.
+func idempotencyKey(c *gin.Context) (string, error) {
+	return httpapi.RetryKey(c)
+}
+
+// reply writes v with status, or the error reply when err is set.
+func (h handler) reply(c *gin.Context, status int, v any, err error) {
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	c.JSON(status, v)
+}
+
+// setStatus freezes, unfreezes or closes a ledger account.
+// @Summary Set a ledger account status
+// @Description Freezes, unfreezes or closes one ledger account through ledger_set_account_status, with an audit event. Needs the admin or risk role.
+// @Tags ledger
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param id path string true "Ledger account id"
+// @Param body body statusRequest true "New status and reason"
+// @Success 200 {object} accountView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/ledger/accounts/{id}/status [post]
+func (h handler) setStatus(c *gin.Context) {
+	_, actor, err := h.staff(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	id, err := httpapi.ParamID(c, idParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var in statusRequest
+	if err := httpapi.Bind(c, &in); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	account, err := h.svc.SetAccountStatus(c.Request.Context(), actor, id, in.Status, in.Reason)
+	h.reply(c, http.StatusOK, toAccountView(account), err)
+}
+
+// withTarget reads the staff member, the id in the URL and the reason code body shared by several routes.
+func (h handler) withTarget(c *gin.Context) (uuid.UUID, audit.Actor, uuid.UUID, reasonRequest, bool) {
+	staff, actor, err := h.staff(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return uuid.Nil, actor, uuid.Nil, reasonRequest{}, false
+	}
+	id, err := httpapi.ParamID(c, idParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return uuid.Nil, actor, uuid.Nil, reasonRequest{}, false
+	}
+	var in reasonRequest
+	if err := httpapi.Bind(c, &in); err != nil {
+		h.d.Fail(c, err)
+		return uuid.Nil, actor, uuid.Nil, in, false
+	}
+	return staff, actor, id, in, true
+}
+
+// claim credits unattributed funds to the business they arrived for.
+// @Summary Claim unattributed funds
+// @Description Credits an unattributed transfer to the treasury of the business it arrived for and marks it claimed. Keyed by the transfer, so repeating it posts nothing new. Refused while a return of it could still pay, or once it was returned. Admin only.
+// @Tags unattributed
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param id path string true "On-chain transfer id"
+// @Param body body reasonRequest true "Reason code"
+// @Success 200 {object} postedView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/unattributed/{id}/claim [post]
+func (h handler) claim(c *gin.Context) {
+	staff, actor, id, in, ok := h.withTarget(c)
+	if !ok {
+		return
+	}
+	txID, err := h.svc.Claim(c.Request.Context(), actor, staff, id, in.ReasonCode)
+	h.reply(c, http.StatusOK, postedView{TransactionID: txID}, err)
+}
+
+// requestReturn asks for unattributed funds to be sent back to their sender.
+// @Summary Return unattributed funds
+// @Description Sends an unattributed transfer back to its sender from the chain's 2-of-3 reserve, sweeping it there first if needed. Asking twice starts one return. Refused once the transfer was claimed. Admin only.
+// @Tags unattributed
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param id path string true "On-chain transfer id"
+// @Param body body reasonRequest true "Reason code"
+// @Success 202 {object} map[string]string
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 409 {object} httperror.Response "The transfer was already claimed for a business"
+// @Failure 422 {object} httperror.Response "Not allowed in the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/unattributed/{id}/return [post]
+func (h handler) requestReturn(c *gin.Context) {
+	staff, actor, id, in, ok := h.withTarget(c)
+	if !ok {
+		return
+	}
+	err := h.svc.RequestReturn(c.Request.Context(), actor, staff, id, in.ReasonCode)
+	h.reply(c, http.StatusAccepted, map[string]string{"status": "requested"}, err)
+}
+
+// retryReturn starts another attempt at a failed unattributed return.
+// @Summary Retry a failed return
+// @Description Starts attempt number `attempt` (2 for the first retry) of a failed unattributed return. Allowed only when every earlier attempt failed and its reserve proposal is closed, so two returns can never both pay; repeating the same attempt returns the same movement. Admin only.
+// @Tags unattributed
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param id path string true "On-chain transfer id"
+// @Param body body retryRequest true "Attempt number and reason code"
+// @Success 201 {object} retryView
+// @Success 200 {object} retryView "The attempt already existed"
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 409 {object} httperror.Response "An earlier attempt has not failed, the attempt is not the next one, or the transfer was claimed"
+// @Failure 422 {object} httperror.Response "Not allowed in the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/unattributed/{id}/return/retry [post]
+func (h handler) retryReturn(c *gin.Context) {
+	_, actor, err := h.staff(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	id, err := httpapi.ParamID(c, idParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var in retryRequest
+	if err := httpapi.Bind(c, &in); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	mv, created, err := h.svc.RetryReturn(c.Request.Context(), actor, id, in.Attempt, in.ReasonCode)
+	h.reply(c, httpapi.CreatedStatus(created), retryView{MovementID: mv.ID, Attempt: in.Attempt, Status: mv.Status}, err)
+}
+
+// reverse posts the mirror of a ledger transaction.
+// @Summary Reverse a ledger transaction
+// @Description Posts the exact mirror of a ledger transaction; a transaction can be reversed once. Admin only.
+// @Tags ledger
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param id path string true "Ledger transaction id"
+// @Param body body reasonRequest true "Reason code"
+// @Success 200 {object} postedView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/ledger/transactions/{id}/reverse [post]
+func (h handler) reverse(c *gin.Context) {
+	staff, actor, id, in, ok := h.withTarget(c)
+	if !ok {
+		return
+	}
+	txID, err := h.svc.Reverse(c.Request.Context(), actor, staff, id, in.ReasonCode)
+	h.reply(c, http.StatusOK, postedView{TransactionID: txID}, err)
+}
+
+// contribute records an equity contribution.
+// @Summary Record an equity contribution
+// @Description Records UltraFinance putting its own coins into one of its wallets. Admin only.
+// @Tags ledger
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
+// @Param body body EquityInput true "Wallet, asset, amount and reason"
+// @Success 200 {object} postedView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/ledger/equity-contributions [post]
+func (h handler) contribute(c *gin.Context) {
+	staff, actor, err := h.staff(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	key, err := idempotencyKey(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var in EquityInput
+	if err := httpapi.Bind(c, &in); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	if in.Amount.Sign() <= 0 {
+		h.d.Fail(c, httperror.BadRequest("amount must be positive"))
+		return
+	}
+	txID, err := h.svc.Contribute(c.Request.Context(), actor, staff, key, in)
+	h.reply(c, http.StatusOK, postedView{TransactionID: txID}, err)
+}
+
+// withdraw records a reserve withdrawal.
+// @Summary Record a reserve withdrawal
+// @Description Records UltraFinance taking its own money out of a reserve, from equity or revenue. Admin only.
+// @Tags ledger
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
+// @Param body body WithdrawalInput true "Wallet, asset, amount, source and reason"
+// @Success 200 {object} postedView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 402 {object} httperror.Response "Not enough equity or revenue"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/ledger/reserve-withdrawals [post]
+func (h handler) withdraw(c *gin.Context) {
+	staff, actor, err := h.staff(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	key, err := idempotencyKey(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var in WithdrawalInput
+	if err := httpapi.Bind(c, &in); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	if in.Amount.Sign() <= 0 {
+		h.d.Fail(c, httperror.BadRequest("amount must be positive"))
+		return
+	}
+	txID, err := h.svc.Withdraw(c.Request.Context(), actor, staff, key, in)
+	h.reply(c, http.StatusOK, postedView{TransactionID: txID}, err)
+}
+
+// resolve settles a reconciliation mismatch.
+// @Summary Resolve a reconciliation mismatch
+// @Description Posts a reconciliation_adjustment against reconciliation_difference and links it to the result. Admin only.
+// @Tags reconciliation
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param id path string true "Reconciliation result id"
+// @Param body body ResolveInput true "Reason code and note"
+// @Success 200 {object} resultView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/reconciliation/results/{id}/resolve [post]
+func (h handler) resolve(c *gin.Context) {
+	staff, actor, err := h.staff(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	id, err := httpapi.ParamID(c, idParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var in ResolveInput
+	if err := httpapi.Bind(c, &in); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	result, err := h.svc.Resolve(c.Request.Context(), actor, staff, id, in)
+	h.reply(c, http.StatusOK, toResultView(result), err)
+}
+
+// listResults lists reconciliation results, newest first, optionally by status.
+// @Summary List reconciliation results
+// @Description Newest first, optionally by status.
+// @Tags reconciliation
+// @Produce json
+// @Security StaffAuth
+// @Param status query string false "Only results with this status"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[resultView]
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/reconciliation/results [get]
+func (h handler) listResults(c *gin.Context) {
+	page, err := httpapi.PageOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	rows, err := h.svc.Results(c.Request.Context(), c.Query("status"), page)
+	list := httpapi.NewList(rows, page, func(r model.ReconciliationResult) uuid.UUID { return r.ID }, toResultView)
+	h.reply(c, http.StatusOK, list, err)
+}
+
+// startRun reconciles a scope now.
+// @Summary Start a reconciliation run
+// @Description Reconciles all accounts, a chain, a wallet or an app now. Holdings that could not be compared this run (a movement in flight, venue events not booked yet, a failed or timed-out read, or a mismatch that changed when read again) are listed under skipped; a skip is not a mismatch.
+// @Tags reconciliation
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param body body runRequest true "Scope"
+// @Success 200 {object} runView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/reconciliation/runs [post]
+func (h handler) startRun(c *gin.Context) {
+	if _, _, err := h.staff(c); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var in runRequest
+	if err := httpapi.Bind(c, &in); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	key := strings.TrimSpace(c.GetHeader(idempotencyHeader))
+	if len(key) > maxKeyLength {
+		h.d.Fail(c, httperror.BadRequest("Idempotency-Key header is at most 255 characters"))
+		return
+	}
+	run, err := h.svc.StartRun(c.Request.Context(), reconcile.Scope{Kind: in.Scope, Ref: in.ScopeRef, Key: key})
+	h.replyRun(c, run, err)
+}
+
+// replyRun answers with a run and the holdings it skipped, or the error.
+func (h handler) replyRun(c *gin.Context, run model.ReconciliationRun, err error) {
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	skips, err := h.svc.Skips(c.Request.Context(), run.ID)
+	h.reply(c, http.StatusOK, toRunView(run, skips), err)
+}
+
+// getRun returns one reconciliation run.
+// @Summary Get a reconciliation run
+// @Tags reconciliation
+// @Produce json
+// @Security StaffAuth
+// @Param id path string true "Reconciliation run id"
+// @Success 200 {object} runView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/reconciliation/runs/{id} [get]
+func (h handler) getRun(c *gin.Context) {
+	id, err := httpapi.ParamID(c, idParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	run, err := h.svc.Run(c.Request.Context(), id)
+	h.replyRun(c, run, err)
+}
+
+// openPeriod opens an accounting period, or returns the one with the same start and end.
+// @Summary Open an accounting period
+// @Description Opens a period, or returns the one with the same start and end. Admin only.
+// @Tags ledger
+// @Accept json
+// @Produce json
+// @Security StaffAuth
+// @Param body body periodRequest true "Start and end"
+// @Success 201 {object} periodView
+// @Success 200 {object} periodView "The period already existed"
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/accounting-periods [post]
+func (h handler) openPeriod(c *gin.Context) {
+	_, actor, err := h.staff(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	var in periodRequest
+	if err := httpapi.Bind(c, &in); err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	period, created, err := h.svc.OpenPeriod(c.Request.Context(), actor, in.StartsAt, in.EndsAt)
+	h.reply(c, httpapi.CreatedStatus(created), toPeriodView(period), err)
+}
+
+// closePeriod moves a period toward closed.
+// @Summary Close an accounting period
+// @Description Moves a period toward closed. Admin only.
+// @Tags ledger
+// @Produce json
+// @Security StaffAuth
+// @Param id path int true "Accounting period id"
+// @Success 200 {object} periodView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/accounting-periods/{id}/close [post]
+func (h handler) closePeriod(c *gin.Context) {
+	staff, actor, err := h.staff(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	id, err := strconv.Atoi(c.Param(idParam))
+	if err != nil {
+		h.d.Fail(c, httperror.NotFound("not found"))
+		return
+	}
+	period, err := h.svc.ClosePeriod(c.Request.Context(), actor, staff, id)
+	h.reply(c, http.StatusOK, toPeriodView(period), err)
+}
+
+// treasury shows the calling business's balances.
+// @Summary Treasury balances
+// @Description The business's spendable treasury, fee revenue and what is held for payouts, per unit.
+// @Tags treasury
+// @Produce json
+// @Security APIKeyAuth
+// @Success 200 {object} treasuryReply
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Key lacks treasury:read"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /v1/treasury [get]
+func (h handler) treasury(c *gin.Context) {
+	appID, err := h.appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	balances, err := h.statements.Treasury(c.Request.Context(), appID)
+	h.reply(c, http.StatusOK, treasuryReply{Balances: balances}, err)
+}
+
+// transactions lists the calling business's ledger transactions, newest first.
+// @Summary List ledger transactions
+// @Description The business's ledger transactions, newest first, each with only the entries on the business's own accounts.
+// @Tags ledger
+// @Produce json
+// @Security APIKeyAuth
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[transactionView]
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Key lacks ledger:read"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /v1/ledger/transactions [get]
+func (h handler) transactions(c *gin.Context) {
+	appID, err := h.appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	page, err := httpapi.PageOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	rows, err := h.statements.Transactions(c.Request.Context(), appID, page)
+	list := httpapi.NewList(rows, page, func(t transactionView) uuid.UUID { return t.ID }, func(t transactionView) transactionView { return t })
+	h.reply(c, http.StatusOK, list, err)
+}
+
+// entries lists one of the calling business's accounts' entries, newest first, paged by entry seq.
+// @Summary List account entries
+// @Description One of the business's own ledger accounts' entries, newest first, paged by entry sequence number.
+// @Tags ledger
+// @Produce json
+// @Security APIKeyAuth
+// @Param id path string true "Ledger account id"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query int false "The next value of the previous page (an entry seq)"
+// @Success 200 {object} httpapi.List[entryView]
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Key lacks ledger:read"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /v1/ledger/accounts/{id}/entries [get]
+func (h handler) entries(c *gin.Context) {
+	appID, err := h.appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	id, err := httpapi.ParamID(c, idParam)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	limit, before, err := seqPage(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	rows, err := h.statements.Entries(c.Request.Context(), appID, id, limit, before)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = strconv.FormatInt(rows[len(rows)-1].Seq, 10)
+	}
+	items := make([]entryView, 0, len(rows))
+	for _, e := range rows {
+		items = append(items, toEntryView(e))
+	}
+	c.JSON(http.StatusOK, httpapi.List[entryView]{Items: items, Next: next})
+}
+
+// seqPage reads the limit and the after cursor, an entry seq, of an entries list.
+func seqPage(c *gin.Context) (int, int64, error) {
+	limit := httpapi.DefaultLimit
+	if raw := c.Query("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > httpapi.MaxLimit {
+			return 0, 0, httperror.BadRequest("limit must be between 1 and " + strconv.Itoa(httpapi.MaxLimit))
+		}
+		limit = n
+	}
+	var before int64
+	if raw := c.Query("after"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 1 {
+			return 0, 0, httperror.BadRequest("after must be a value returned as next")
+		}
+		before = n
+	}
+	return limit, before, nil
+}
