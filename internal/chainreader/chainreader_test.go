@@ -28,6 +28,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/testdb"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/evm"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/hyperliquid"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/solana"
 )
 
 // These are the addresses used by the tests, lower case as the database stores them.
@@ -46,6 +47,7 @@ type fakeChain struct {
 	head      int64
 	prefix    map[int64]string
 	transfers []chainreader.Observed
+	headErr   error
 }
 
 // hash returns the current hash of a block.
@@ -60,6 +62,9 @@ func (f *fakeChain) hash(n int64) string {
 func (f *fakeChain) Head(_ context.Context) (chainreader.Block, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.headErr != nil {
+		return chainreader.Block{}, f.headErr
+	}
 	return chainreader.Block{Number: f.head, Hash: f.hash(f.head)}, nil
 }
 
@@ -309,6 +314,35 @@ func TestReorgMarksAndRevives(t *testing.T) {
 	require.NoError(t, reader.Scan(ctx))
 	require.Equal(t, "confirmed", transfers(t, f.d.App)["0xaaa"].Status)
 	testdb.LedgerBalanced(t, f.d)
+}
+
+// setHeadErr makes the fake chain's head fail with err, or succeed again when err is nil.
+func (f *fakeChain) setHeadErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.headErr = err
+}
+
+// TestNodeBehindPassesQuietly checks a lagging node ends passes quietly until it lasts too long, and other errors fail.
+func TestNodeBehindPassesQuietly(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t)
+	chain := &fakeChain{head: 100, prefix: map[int64]string{}}
+	reader := chainreader.New(f.d.App.DB, chain, deposit.NewProcessor(&countingSweeper{}, zap.NewNop()),
+		chainreader.Config{ChainID: testdb.ChainBase, StartBlock: 90}, zap.NewNop())
+
+	for _, behind := range []error{fmt.Errorf("x: %w", solana.ErrBlockNotReady), fmt.Errorf("x: %w", evm.ErrBlockNotReady)} {
+		chain.setHeadErr(behind)
+		for range 12 {
+			require.NoError(t, reader.Scan(ctx))
+		}
+		require.ErrorIs(t, reader.Scan(ctx), behind)
+		chain.setHeadErr(nil)
+		require.NoError(t, reader.Scan(ctx))
+	}
+
+	chain.setHeadErr(errors.New("rpc down"))
+	require.Error(t, reader.Scan(ctx))
 }
 
 // failingHandler fails on one transaction hash and hands every other transfer to the deposit processor.

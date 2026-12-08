@@ -23,12 +23,16 @@ const invalidParamsCode = -32602
 // skippedSlotCodes are the RPC error codes that mean a slot has no block: skipped, or missing from storage.
 var skippedSlotCodes = []int{-32007, -32009}
 
+// blockNotAvailableCode is the RPC error code for a slot whose block the node has not stored yet.
+const blockNotAvailableCode = -32004
+
 var (
 	ErrBlockhashExpired = errors.New("solana: block hash expired before the transaction landed")
 	ErrTxFailed         = errors.New("solana: transaction failed on chain")
 	ErrSignerAltered    = errors.New("solana: signer changed the transaction message")
 	ErrNotSigned        = errors.New("solana: transaction is missing the fee payer signature")
 	ErrBlockSkipped     = errors.New("solana: slot has no block")
+	ErrBlockNotReady    = errors.New("solana: block not available yet")
 	ErrNotFound         = errors.New("solana: not found")
 )
 
@@ -121,6 +125,9 @@ func (c *Client) Block(ctx context.Context, slot uint64) (BlockRef, error) {
 	if err != nil {
 		if hasRPCCode(err, skippedSlotCodes...) {
 			return BlockRef{}, fmt.Errorf("%w: %d", ErrBlockSkipped, slot)
+		}
+		if hasRPCCode(err, blockNotAvailableCode) {
+			return BlockRef{}, fmt.Errorf("%w: %d", ErrBlockNotReady, slot)
 		}
 		return BlockRef{}, fmt.Errorf("solana: get block %d: %w", slot, err)
 	}

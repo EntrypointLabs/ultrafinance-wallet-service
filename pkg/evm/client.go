@@ -24,6 +24,7 @@ import (
 
 var (
 	ErrNotFound      = errors.New("evm: not found")
+	ErrBlockNotReady = errors.New("evm: block not available yet")
 	ErrNoBaseFee     = errors.New("evm: chain head has no base fee")
 	ErrBadRange      = errors.New("evm: from block is after to block")
 	ErrNoAddresses   = errors.New("evm: no addresses to watch")
@@ -112,6 +113,9 @@ func (c *Client) header(ctx context.Context, n *big.Int) (BlockRef, error) {
 	h, err := c.eth.HeaderByNumber(ctx, n)
 	if errors.Is(err, ethereum.NotFound) {
 		return BlockRef{}, ErrNotFound
+	}
+	if err != nil && strings.Contains(err.Error(), "invalid block height") {
+		return BlockRef{}, fmt.Errorf("%w: %v", ErrBlockNotReady, err)
 	}
 	if err != nil {
 		return BlockRef{}, fmt.Errorf("evm: header: %w", err)

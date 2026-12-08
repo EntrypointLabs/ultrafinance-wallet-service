@@ -274,6 +274,14 @@ func TestClientMissingAndSkipped(t *testing.T) {
 	require.ErrorIs(t, err, ErrBlockSkipped)
 }
 
+// TestClientBlockNotReady checks a block the node has not stored yet is reported as not ready, not as skipped.
+func TestClientBlockNotReady(t *testing.T) {
+	c := fakeRPC(t, map[string]any{"getBlock": rpcErrorReply{code: -32004}})
+	_, err := c.Block(context.Background(), 5)
+	require.ErrorIs(t, err, ErrBlockNotReady)
+	require.NotErrorIs(t, err, ErrBlockSkipped)
+}
+
 // TestConfirmOutcomes checks confirmed, failed and expired transactions are told apart.
 func TestConfirmOutcomes(t *testing.T) {
 	sig := "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW"

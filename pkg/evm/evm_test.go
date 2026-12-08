@@ -43,11 +43,20 @@ func (f fakeNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 	if !ok {
 		resp["error"] = map[string]any{"code": -32601, "message": "method not found: " + req.Method}
+		_ = json.NewEncoder(w).Encode(resp)
+		return
+	}
+	res := h(req.Params)
+	if e, isErr := res.(rpcErrorReply); isErr {
+		resp["error"] = map[string]any{"code": -32000, "message": string(e)}
 	} else {
-		resp["result"] = h(req.Params)
+		resp["result"] = res
 	}
 	_ = json.NewEncoder(w).Encode(resp)
 }
+
+// rpcErrorReply makes the fake node answer a method with a JSON-RPC error carrying this message.
+type rpcErrorReply string
 
 // newTestClient starts a fake node and returns a client connected to it.
 func newTestClient(t *testing.T, node fakeNode) *Client {
@@ -100,6 +109,22 @@ func TestHeadAndFees(t *testing.T) {
 	id, err := c.ChainID(ctx)
 	require.NoError(t, err)
 	require.Equal(t, int64(84532), id.Int64())
+}
+
+// TestHeadNotReady checks a node that cannot serve the height it announced is reported as not ready, and other errors are not.
+func TestHeadNotReady(t *testing.T) {
+	c := newTestClient(t, fakeNode{
+		"eth_getBlockByNumber": func([]json.RawMessage) any { return rpcErrorReply("invalid block height: 53381350") },
+	})
+	_, err := c.Head(context.Background())
+	require.ErrorIs(t, err, ErrBlockNotReady)
+
+	c = newTestClient(t, fakeNode{
+		"eth_getBlockByNumber": func([]json.RawMessage) any { return rpcErrorReply("upstream unavailable") },
+	})
+	_, err = c.Head(context.Background())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrBlockNotReady)
 }
 
 // TestTransfersTouchingMergesBothDirections checks both log queries are made, duplicates dropped and results ordered.

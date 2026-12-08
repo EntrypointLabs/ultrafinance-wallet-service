@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/lock"
 	"github.com/google/uuid"
@@ -18,6 +19,8 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/evm"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/solana"
 )
 
 // These are the defaults used when Config leaves a size at zero.
@@ -26,6 +29,7 @@ const (
 	defaultReorgDepth = 64
 	confirmBatch      = 500
 	confirmBackoff    = "chainreader_confirm:"
+	maxBehindRounds   = 12
 )
 
 // These are the reasons a transfer is sent to staff.
@@ -67,6 +71,7 @@ type Reader struct {
 	cfg     Config
 	log     *zap.Logger
 	alerts  Alerter
+	behind  atomic.Int64
 }
 
 // New returns a reader for one chain; handler is called for confirmed transfers no movement leg explains.
@@ -91,10 +96,23 @@ func (r *Reader) Chain() string {
 	return r.cfg.ChainID
 }
 
-// Scan does one pass over the chain unless another replica is reading it right now, in which case it does nothing.
+// Scan does one pass over the chain unless another replica holds it, and stays quiet while the node lags its own head.
 func (r *Reader) Scan(ctx context.Context) error {
 	_, err := lock.TryAdvisory(ctx, r.db, "chainreader:"+r.cfg.ChainID, r.scan)
-	return err
+	if !blockNotReady(err) {
+		r.behind.Store(0)
+		return err
+	}
+	if r.behind.Add(1) > maxBehindRounds {
+		return err
+	}
+	r.log.Debug("chainreader: node has not caught up to its head; retrying next pass", zap.Error(err))
+	return nil
+}
+
+// blockNotReady reports whether err means the node has not stored a block it already announced.
+func blockNotReady(err error) bool {
+	return errors.Is(err, solana.ErrBlockNotReady) || errors.Is(err, evm.ErrBlockNotReady)
 }
 
 // scan does one pass over the chain: reorg check, read the next batch, then confirm what is deep enough.
