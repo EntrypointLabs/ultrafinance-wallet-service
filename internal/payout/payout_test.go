@@ -6,6 +6,7 @@ package payout
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -862,24 +863,33 @@ func TestReservePayoutIsNotRunByTransit(t *testing.T) {
 	testdb.LedgerBalanced(t, r.d)
 }
 
-// TestPayoutRoutesNeedSecretKeyAndScope refuses money routes to publishable keys and to keys without the payout scopes.
+// TestPayoutRoutesNeedSecretKeyAndScope refuses payouts to publishable keys and keys without the payout scopes, and
+// refuses every key, however scoped, adding or removing a payout destination.
 func TestPayoutRoutesNeedSecretKeyAndScope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	caller := func(*gin.Context) (Caller, error) { return Caller{AppID: 1}, nil }
-	call := func(key kitkey.Row, method, path string) int {
+	call := func(key kitkey.Row, method, path string) *httptest.ResponseRecorder {
 		r := gin.New()
 		deps := httpapi.Deps{Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}
-		Module(nil, caller)(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key})), Admin: r.Group("/admin/v1"), Internal: r.Group("/internal/v1")})
+		Module(nil, caller, nil)(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key})), Admin: r.Group("/admin/v1"), Internal: r.Group("/internal/v1")})
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{}`)))
-		return w.Code
+		return w
 	}
 	public := kitkey.Row{Kind: kitkey.KindPublishable, Scopes: kitkey.Scopes}
 	readOnly := kitkey.Row{Kind: kitkey.KindSecret, Scopes: []string{kitkey.ScopePayoutsRead}}
+	full := kitkey.Row{Kind: kitkey.KindSecret, Scopes: kitkey.Scopes}
 	none := kitkey.Row{Kind: kitkey.KindSecret}
-	for _, route := range [][2]string{{http.MethodPost, "/v1/payouts"}, {http.MethodPost, "/v1/payout-destinations"}, {http.MethodDelete, "/v1/payout-destinations/x"}} {
-		require.Equal(t, http.StatusForbidden, call(public, route[0], route[1]), route)
-		require.Equal(t, http.StatusForbidden, call(readOnly, route[0], route[1]), route)
+	require.Equal(t, http.StatusForbidden, call(public, http.MethodPost, "/v1/payouts").Code)
+	require.Equal(t, http.StatusForbidden, call(readOnly, http.MethodPost, "/v1/payouts").Code)
+	require.Equal(t, http.StatusForbidden, call(none, http.MethodGet, "/v1/payouts").Code)
+	for _, route := range [][2]string{{http.MethodPost, "/v1/payout-destinations"}, {http.MethodDelete, "/v1/payout-destinations/x"}} {
+		for _, key := range []kitkey.Row{public, readOnly, full} {
+			w := call(key, route[0], route[1])
+			require.Equal(t, http.StatusForbidden, w.Code, route)
+			var e httperror.Response
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &e))
+			require.Equal(t, CodeDestinationConsoleOnly, e.Error.Code, route)
+		}
 	}
-	require.Equal(t, http.StatusForbidden, call(none, http.MethodGet, "/v1/payouts"))
 }

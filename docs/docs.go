@@ -3168,6 +3168,71 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/apps/{app_id}/accounts/{address}": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "Lets the routing service (or vendoring) check that an address is a wallet of one of this business's customers, on any chain. EVM addresses match ignoring case; Solana addresses match exactly. Archived wallets still count. An unknown business, another business's wallet and an address that is not a wallet all answer 404 account_not_found. Read-only; rate limited per calling service.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Find the customer behind a wallet address",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "EVM (0x...) or Solana (base58) address",
+                        "name": "address",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/provisioning.AccountOwnerView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid service token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not from the routing or vendoring service, or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not a wallet of this business's customers (code account_not_found)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/apps/{app_id}/customers/{id}/hyperliquid/sign": {
             "post": {
                 "security": [
@@ -3408,6 +3473,165 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Adds a bank (by provider reference) or USDC destination for the console user in requested_by. A new destination waits 24 hours before payouts to it are paid, and the business owners are emailed. Repeating finds the live one with the same address or bank reference. Audited as the system actor named after the vendoring service. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Add a payout destination (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unique key that makes the request safe to retry",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Destination and the console user who asked for it",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/payout.serviceDestinationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The destination already existed, or a replay",
+                        "schema": {
+                            "$ref": "#/definitions/payout.DestinationView"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/payout.DestinationView"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing Idempotency-Key or invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflicts with the current state",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid destination, or requested_by is not a console user",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/payout-destinations/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Removing twice returns the removed destination. Refused while a payout to the destination is still open. Audited as the system actor named after the vendoring service. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Remove a payout destination (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Payout destination id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unique key that makes the request safe to retry",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/payout.DestinationView"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing Idempotency-Key",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business or destination",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "A payout to this destination is still open",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4308,41 +4532,15 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Adds a bank (by provider reference) or USDC destination. A new destination waits 24 hours before payouts to it are paid, and the business owners are emailed.",
-                "consumes": [
-                    "application/json"
-                ],
+                "description": "API keys may not add or remove payout destinations; do it in the console. Keys can still list and read destinations and pay out to ones that exist and are active. Always answers 403 destination_console_only.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "payouts"
                 ],
-                "summary": "Add a payout destination",
-                "parameters": [
-                    {
-                        "description": "Destination",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/payout.destinationRequest"
-                        }
-                    }
-                ],
+                "summary": "Add or remove a payout destination (console only)",
                 "responses": {
-                    "200": {
-                        "description": "The destination already existed",
-                        "schema": {
-                            "$ref": "#/definitions/payout.DestinationView"
-                        }
-                    },
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/payout.DestinationView"
-                        }
-                    },
                     "401": {
                         "description": "Missing or invalid API key",
                         "schema": {
@@ -4350,13 +4548,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Key is not a secret key or lacks payouts:write",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "409": {
-                        "description": "Conflicts with the current state",
+                        "description": "Always: code destination_console_only",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4432,30 +4624,15 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Removing twice returns the removed destination. Refused while a payout to the destination is still open.",
+                "description": "API keys may not add or remove payout destinations; do it in the console. Keys can still list and read destinations and pay out to ones that exist and are active. Always answers 403 destination_console_only.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "payouts"
                 ],
-                "summary": "Remove a payout destination",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Payout destination id",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
+                "summary": "Add or remove a payout destination (console only)",
                 "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/payout.DestinationView"
-                        }
-                    },
                     "401": {
                         "description": "Missing or invalid API key",
                         "schema": {
@@ -4463,19 +4640,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Key is not a secret key or lacks payouts:write",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "404": {
-                        "description": "Not found",
-                        "schema": {
-                            "$ref": "#/definitions/httperror.Response"
-                        }
-                    },
-                    "409": {
-                        "description": "A payout to this destination is still open",
+                        "description": "Always: code destination_console_only",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -5700,11 +5865,39 @@ const docTemplate = `{
                 }
             }
         },
-        "payout.destinationRequest": {
+        "payout.payoutRequest": {
+            "type": "object",
+            "required": [
+                "asset_id",
+                "destination_id",
+                "source"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "asset_id": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "destination_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string",
+                    "enum": [
+                        "treasury",
+                        "fee_revenue"
+                    ]
+                }
+            }
+        },
+        "payout.serviceDestinationRequest": {
             "type": "object",
             "required": [
                 "kind",
-                "label"
+                "label",
+                "requested_by"
             ],
             "properties": {
                 "address": {
@@ -5734,33 +5927,9 @@ const docTemplate = `{
                 "provider_account_ref": {
                     "type": "string",
                     "maxLength": 255
-                }
-            }
-        },
-        "payout.payoutRequest": {
-            "type": "object",
-            "required": [
-                "asset_id",
-                "destination_id",
-                "source"
-            ],
-            "properties": {
-                "amount": {
+                },
+                "requested_by": {
                     "type": "string"
-                },
-                "asset_id": {
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "destination_id": {
-                    "type": "string"
-                },
-                "source": {
-                    "type": "string",
-                    "enum": [
-                        "treasury",
-                        "fee_revenue"
-                    ]
                 }
             }
         },
@@ -6265,6 +6434,17 @@ const docTemplate = `{
                 },
                 "threshold": {
                     "type": "integer"
+                }
+            }
+        },
+        "provisioning.AccountOwnerView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "customer_id": {
+                    "type": "string"
                 }
             }
         },

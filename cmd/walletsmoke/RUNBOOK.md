@@ -147,14 +147,16 @@ go run ./cmd/walletsmoke \
   --run-id first-run \
   --customer-id <customer uuid> \
   --amount 2000000 \
-  --payout-address 0x<your test address> --payout-chain base --payout-asset-id <USDC id on base>
+  --payout-destination <destination id> --payout-asset-id <USDC id on base>
 ```
 
 The tool prints the business's Base deposit address and waits until the
 treasury holds enough. Send testnet USDC there. Then it allocates, waits for the
-HyperCore funding, checks the balance, deallocates, and saves the payout
-destination. A new destination is usable only 24 hours later: the first run
-stops there (or skips the payout with `--skip-wait`). Run again with the same
+HyperCore funding, checks the balance, deallocates, and reads the payout
+destination. API keys may not add destinations: add a USDC destination on Base
+in the vendoring console first and pass its id. A new destination is usable only
+24 hours later: a run inside that wait stops there (or skips the payout with
+`--skip-wait`). Run again with the same
 `--run-id` after the wait; every earlier write is returned, not repeated, and
 the payout goes out. Finally it reads the ledger and runs reconciliation,
 failing on any open mismatch.

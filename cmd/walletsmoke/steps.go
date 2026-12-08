@@ -347,15 +347,14 @@ func (r *runner) checkBalance(ctx context.Context) error {
 	return nil
 }
 
-// payout saves the test destination and, once it is usable, pays out to it and waits for completion.
+// payout reads the destination added in the console and, once it is usable, pays out to it and waits for completion.
 func (r *runner) payout(ctx context.Context) error {
-	if r.cfg.PayoutAddress == "" {
-		r.printf("    no --payout-address given\n")
+	if r.cfg.PayoutDest == "" {
+		r.printf("    no --payout-destination given\n")
 		return errSkipped
 	}
 	var d destinationView
-	body := map[string]string{"kind": "usdc", "label": "smoke " + r.cfg.RunID, "chain_id": r.cfg.PayoutChain, "address": r.cfg.PayoutAddress}
-	if err := r.api.do(ctx, asBusiness, "POST", "/v1/payout-destinations", r.key("destination"), body, &d); err != nil {
+	if err := r.api.do(ctx, asBusiness, "GET", "/v1/payout-destinations/"+url.PathEscape(r.cfg.PayoutDest), "", nil, &d); err != nil {
 		return err
 	}
 	if d.Status != "active" || r.now().Before(d.ActiveFrom) {

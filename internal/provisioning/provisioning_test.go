@@ -1,7 +1,7 @@
-// Tests deposit addresses and customer onboarding as uf_app on Postgres 18 with fake Privy, allowlist and signer:
-// repeats, crashes and replayed Privy answers never make a second wallet, refusals stop further calls, five replicas end
-// with one wallet, one account per venue and one outside call each on Hyperliquid and Solana venues, and the SOL float
-// only tops up to the configured amount.
+// Tests deposit addresses, customer onboarding and the internal account lookup as uf_app on Postgres 18 with fakes:
+// repeats, crashes and replayed Privy answers never make a second wallet, refusals stop further calls, five replicas
+// end with one wallet, one account per venue and one outside call each, the SOL float only tops up to the configured
+// amount, and the lookup matches EVM addresses ignoring case and Solana exactly, for routing and vendoring alone.
 
 package provisioning
 
@@ -18,6 +18,7 @@ import (
 
 	kitkey "github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	sol "github.com/gagliardetto/solana-go"
 	"github.com/gin-gonic/gin"
@@ -26,6 +27,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/providercall"
@@ -499,4 +501,70 @@ func TestSOLFloatTopUp(t *testing.T) {
 	} {
 		require.Equal(t, c.want, SOLFloatTopUp(c.current, DefaultSOLFloatLamports), "current %d", c.current)
 	}
+}
+
+// TestAccountOwnerLookup checks routing and vendoring learn whose customer wallet an address is, EVM ignoring case and
+// Solana exactly, that another business's wallet, unknown businesses and non-addresses answer account_not_found, and
+// that any other service or a caller without a token is refused.
+func TestAccountOwnerLookup(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	ready, err := f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+	require.NoError(t, err)
+	solAddress, err := f.svc.EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, VenueJupiter)
+	require.NoError(t, err)
+	other := testdb.App(t, f.d.Admin)
+	otherReady, err := f.svc.EnsureCustomerReady(ctx, other.AppID, testdb.Customer(t, f.d.Admin, other).ID)
+	require.NoError(t, err)
+
+	signers, verifier := testdb.ServiceSigners(t, "ultrafinance-vendoring-service", "ultrafinance-routing-service", "ultrafinance-other-service")
+	vendoring, routing, stranger := signers[0], signers[1], signers[2]
+	gin.SetMode(gin.TestMode)
+	deps := httpapi.Deps{DB: f.d.App, Log: zap.NewNop(), Errors: httpapi.NewErrorMapper(), Cfg: config.Config{
+		Vendoring: config.Vendoring{Issuer: "ultrafinance-vendoring-service"},
+		Routing:   config.Routing{Issuer: "ultrafinance-routing-service"},
+	}}
+	r := gin.New()
+	internal := r.Group("/internal/v1", auth.RequireServiceJWT(verifier, "wallet", httpapi.ScopeInternalRead))
+	Module(f.svc, nil, nil)(deps, httpapi.Routes{API: r.Group("/v1"), Admin: r.Group("/admin/v1"), Internal: internal})
+	lookup := func(from *auth.Signer, appID int, address string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/internal/v1/apps/%d/accounts/%s", appID, address), nil)
+		if from != nil {
+			token, err := from.ServiceTokenWithScopes("wallet", httpapi.ScopeInternalRead)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	found := func(w *httptest.ResponseRecorder, address string) {
+		t.Helper()
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.JSONEq(t, fmt.Sprintf(`{"customer_id":%q,"address":%q}`, customer.ID, address), w.Body.String())
+	}
+	missing := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+		var e httperror.Response
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &e))
+		require.Equal(t, CodeAccountNotFound, e.Error.Code)
+	}
+
+	evm := ready.Wallet.Address
+	found(lookup(routing, f.app.AppID, evm), evm)
+	found(lookup(routing, f.app.AppID, "0x"+strings.ToUpper(evm[2:])), evm)
+	found(lookup(routing, f.app.AppID, "0X"+evm[2:]), evm)
+	found(lookup(routing, f.app.AppID, solAddress), solAddress)
+	found(lookup(vendoring, f.app.AppID, solAddress), solAddress)
+	missing(lookup(routing, f.app.AppID, strings.ToLower(solAddress)))
+	missing(lookup(routing, f.app.AppID, otherReady.Wallet.Address))
+	missing(lookup(routing, other.AppID, evm))
+	missing(lookup(routing, 999999999, evm))
+	missing(lookup(routing, f.app.AppID, sol.NewWallet().PublicKey().String()))
+	missing(lookup(routing, f.app.AppID, evm[2:]))
+	missing(lookup(routing, f.app.AppID, "nope"))
+	require.Equal(t, http.StatusForbidden, lookup(stranger, f.app.AppID, evm).Code)
+	require.Equal(t, http.StatusUnauthorized, lookup(nil, f.app.AppID, evm).Code)
 }

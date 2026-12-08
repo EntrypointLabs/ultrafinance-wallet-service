@@ -225,6 +225,7 @@ type Config struct {
 	Redis       Redis
 	Trading     Trading
 	Vendoring   Vendoring
+	Routing     Routing
 	Abuse       abuse.Settings
 }
 
@@ -401,7 +402,7 @@ type validator interface {
 func Load() (Config, error) {
 	var cfg Config
 	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Roles, &cfg.Deployment, &cfg.Auth, &cfg.Privy, &cfg.Chains, &cfg.CCTP,
-		&cfg.Hyperliquid, &cfg.Secrets, &cfg.Staff, &cfg.Prices, &cfg.Anchor, &cfg.Trading, &cfg.Vendoring, &cfg.Abuse); err != nil {
+		&cfg.Hyperliquid, &cfg.Secrets, &cfg.Staff, &cfg.Prices, &cfg.Anchor, &cfg.Trading, &cfg.Vendoring, &cfg.Routing, &cfg.Abuse); err != nil {
 		return cfg, err
 	}
 	if cfg.Vendoring.Enabled() && cfg.Auth.SigningKey == "" {
@@ -782,6 +783,19 @@ func (v *Vendoring) Validate() error {
 		errs = append(errs, errors.New("VENDORING_TIMEOUT must be positive"))
 	}
 	return errors.Join(errs...)
+}
+
+// Routing holds the issuer the routing service's own tokens carry, which only the account lookup route accepts.
+type Routing struct {
+	Issuer string `env:"ROUTING_ISSUER" envDefault:"ultrafinance-routing-service"`
+}
+
+// Validate checks the routing issuer is set.
+func (r *Routing) Validate() error {
+	if r.Issuer == "" {
+		return errors.New("ROUTING_ISSUER must not be empty")
+	}
+	return nil
 }
 
 // isHTTPS reports whether raw is an https URL with a host.

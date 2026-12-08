@@ -161,6 +161,9 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, opts []postg
 	if err := fetcher.FetchOnStartup(ctx); err != nil {
 		return err
 	}
+	if pending := fetcher.Pending(); len(pending) > 0 {
+		log.Warn("service signing keys not reachable yet; they load on first use", zap.Strings("jwks", pending))
+	}
 	upstreams := fetcher.Upstreams()
 	upstreams["privy"] = cfg.Privy.BaseURL
 	upstreams["base rpc"] = cfg.Chains.BaseRPCURL

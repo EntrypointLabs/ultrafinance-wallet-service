@@ -334,7 +334,26 @@ definitions:
       status:
         type: string
     type: object
-  payout.destinationRequest:
+  payout.payoutRequest:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        minimum: 1
+        type: integer
+      destination_id:
+        type: string
+      source:
+        enum:
+        - treasury
+        - fee_revenue
+        type: string
+    required:
+    - asset_id
+    - destination_id
+    - source
+    type: object
+  payout.serviceDestinationRequest:
     properties:
       address:
         maxLength: 64
@@ -357,28 +376,12 @@ definitions:
       provider_account_ref:
         maxLength: 255
         type: string
+      requested_by:
+        type: string
     required:
     - kind
     - label
-    type: object
-  payout.payoutRequest:
-    properties:
-      amount:
-        type: string
-      asset_id:
-        minimum: 1
-        type: integer
-      destination_id:
-        type: string
-      source:
-        enum:
-        - treasury
-        - fee_revenue
-        type: string
-    required:
-    - asset_id
-    - destination_id
-    - source
+    - requested_by
     type: object
   platformsetup.AddSignerRequest:
     properties:
@@ -725,6 +728,13 @@ definitions:
         type: string
       threshold:
         type: integer
+    type: object
+  provisioning.AccountOwnerView:
+    properties:
+      address:
+        type: string
+      customer_id:
+        type: string
     type: object
   provisioning.DepositAddressList:
     properties:
@@ -3500,6 +3510,54 @@ paths:
       summary: Health check
       tags:
       - health
+  /internal/v1/apps/{app_id}/accounts/{address}:
+    get:
+      description: Lets the routing service (or vendoring) check that an address is
+        a wallet of one of this business's customers, on any chain. EVM addresses
+        match ignoring case; Solana addresses match exactly. Archived wallets still
+        count. An unknown business, another business's wallet and an address that
+        is not a wallet all answer 404 account_not_found. Read-only; rate limited
+        per calling service.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: EVM (0x...) or Solana (base58) address
+        in: path
+        name: address
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/provisioning.AccountOwnerView'
+        "401":
+          description: Missing or invalid service token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not from the routing or vendoring service, or lacks
+            wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not a wallet of this business's customers (code account_not_found)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Find the customer behind a wallet address
+      tags:
+      - internal
   /internal/v1/apps/{app_id}/customers/{id}/hyperliquid/sign:
     post:
       consumes:
@@ -3701,6 +3759,118 @@ paths:
       security:
       - ServiceAuth: []
       summary: List a business's payout destinations (service)
+      tags:
+      - internal
+    post:
+      consumes:
+      - application/json
+      description: For the vendoring console. Adds a bank (by provider reference)
+        or USDC destination for the console user in requested_by. A new destination
+        waits 24 hours before payouts to it are paid, and the business owners are
+        emailed. Repeating finds the live one with the same address or bank reference.
+        Audited as the system actor named after the vendoring service. Needs a token
+        from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Destination and the console user who asked for it
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/payout.serviceDestinationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The destination already existed, or a replay
+          schema:
+            $ref: '#/definitions/payout.DestinationView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/payout.DestinationView'
+        "400":
+          description: Missing Idempotency-Key or invalid body
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: Invalid destination, or requested_by is not a console user
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Add a payout destination (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/payout-destinations/{id}:
+    delete:
+      description: For the vendoring console. Removing twice returns the removed destination.
+        Refused while a payout to the destination is still open. Audited as the system
+        actor named after the vendoring service. Needs a token from the vendoring
+        service (VENDORING_ISSUER) with wallet:read and wallet:write.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Payout destination id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.DestinationView'
+        "400":
+          description: Missing Idempotency-Key
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business or destination
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: A payout to this destination is still open
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Remove a payout destination (service)
       tags:
       - internal
   /internal/v1/apps/{app_id}/payouts:
@@ -4287,39 +4457,18 @@ paths:
       tags:
       - payouts
     post:
-      consumes:
-      - application/json
-      description: Adds a bank (by provider reference) or USDC destination. A new
-        destination waits 24 hours before payouts to it are paid, and the business
-        owners are emailed.
-      parameters:
-      - description: Destination
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/payout.destinationRequest'
+      description: API keys may not add or remove payout destinations; do it in the
+        console. Keys can still list and read destinations and pay out to ones that
+        exist and are active. Always answers 403 destination_console_only.
       produces:
       - application/json
       responses:
-        "200":
-          description: The destination already existed
-          schema:
-            $ref: '#/definitions/payout.DestinationView'
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/payout.DestinationView'
         "401":
           description: Missing or invalid API key
           schema:
             $ref: '#/definitions/httperror.Response'
         "403":
-          description: Key is not a secret key or lacks payouts:write
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "409":
-          description: Conflicts with the current state
+          description: 'Always: code destination_console_only'
           schema:
             $ref: '#/definitions/httperror.Response'
         "429":
@@ -4328,40 +4477,23 @@ paths:
             $ref: '#/definitions/httperror.Response'
       security:
       - APIKeyAuth: []
-      summary: Add a payout destination
+      summary: Add or remove a payout destination (console only)
       tags:
       - payouts
   /v1/payout-destinations/{id}:
     delete:
-      description: Removing twice returns the removed destination. Refused while a
-        payout to the destination is still open.
-      parameters:
-      - description: Payout destination id
-        in: path
-        name: id
-        required: true
-        type: string
+      description: API keys may not add or remove payout destinations; do it in the
+        console. Keys can still list and read destinations and pay out to ones that
+        exist and are active. Always answers 403 destination_console_only.
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/payout.DestinationView'
         "401":
           description: Missing or invalid API key
           schema:
             $ref: '#/definitions/httperror.Response'
         "403":
-          description: Key is not a secret key or lacks payouts:write
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "404":
-          description: Not found
-          schema:
-            $ref: '#/definitions/httperror.Response'
-        "409":
-          description: A payout to this destination is still open
+          description: 'Always: code destination_console_only'
           schema:
             $ref: '#/definitions/httperror.Response'
         "429":
@@ -4370,7 +4502,7 @@ paths:
             $ref: '#/definitions/httperror.Response'
       security:
       - APIKeyAuth: []
-      summary: Remove a payout destination
+      summary: Add or remove a payout destination (console only)
       tags:
       - payouts
     get:

@@ -1,6 +1,6 @@
-// HTTP handlers for payout destinations and payouts. Business routes sit under /v1 behind the API key guard; CallerOf
-// reads the app and actor its guard put on the request. The vendoring service lists them under /internal/v1/apps/{app_id},
-// and staff cancel a payout not yet sending through /admin/v1. Writes answer 201 when they made something, else 200.
+// HTTP handlers for payout destinations and payouts. API keys list destinations and make payouts under /v1 but may not
+// add or remove destinations (403 destination_console_only); vendoring does that for the console under
+// /internal/v1/apps/{app_id}, and staff cancel payouts through /admin/v1. Writes answer 201 when new, else 200.
 
 package payout
 
@@ -21,6 +21,9 @@ import (
 // idempotencyHeader is the header every write carries.
 const idempotencyHeader = "Idempotency-Key"
 
+// CodeDestinationConsoleOnly is the error code an API key gets when it tries to add or remove a payout destination.
+const CodeDestinationConsoleOnly = "destination_console_only"
+
 // CallerOf reads the calling app and actor from a request that passed its guard.
 type CallerOf func(c *gin.Context) (Caller, error)
 
@@ -31,23 +34,44 @@ type Handler struct {
 	deps   httpapi.Deps
 }
 
-// Module returns the routes of this package for httpapi.Register.
-func Module(svc *Service, caller CallerOf) httpapi.Module {
+// Module returns the routes of this package for httpapi.Register; idempotent, if set, runs before the internal writes.
+func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.Module {
 	return func(d httpapi.Deps, r httpapi.Routes) {
 		h := &Handler{svc: svc, caller: caller, deps: d}
 		read := apikey.RequireScope(kitkey.ScopePayoutsRead)
 		write := slices.Clip(append(d.Strict(httpapi.LimitPayout), apikey.RequireSecret(), apikey.RequireScope(kitkey.ScopePayoutsWrite)))
-		r.API.POST("/payout-destinations", append(write, h.createDestination)...)
+		r.API.POST("/payout-destinations", h.consoleOnly)
 		r.API.GET("/payout-destinations", read, h.listDestinations)
 		r.API.GET("/payout-destinations/:id", read, h.getDestination)
-		r.API.DELETE("/payout-destinations/:id", append(write, h.removeDestination)...)
+		r.API.DELETE("/payout-destinations/:id", h.consoleOnly)
 		r.API.POST("/payouts", append(write, h.createPayout)...)
 		r.API.GET("/payouts", read, h.listPayouts)
 		r.API.GET("/payouts/:id", read, h.getPayout)
 		r.Admin.POST("/apps/:app_id/payouts/:id/cancel", append(d.Strict(httpapi.LimitStaffSign), httpapi.RequireStaff(d, httpapi.StaffAdmin, httpapi.StaffRisk), h.cancelPayout)...)
 		r.Internal.GET("/apps/:app_id/payout-destinations", httpapi.RequireVendoringApp(d), h.serviceListDestinations)
 		r.Internal.GET("/apps/:app_id/payouts", httpapi.RequireVendoringApp(d), h.serviceListPayouts)
+		serviceWrites := slices.Clip(append(d.Strict(httpapi.LimitPayout), httpapi.RequireServiceScope(d, httpapi.ScopeInternalWrite), httpapi.RequireVendoringApp(d)))
+		if idempotent != nil {
+			serviceWrites = append(serviceWrites, idempotent)
+		}
+		r.Internal.POST("/apps/:app_id/payout-destinations", append(serviceWrites, h.serviceCreateDestination)...)
+		r.Internal.DELETE("/apps/:app_id/payout-destinations/:id", append(serviceWrites, h.serviceRemoveDestination)...)
 	}
+}
+
+// consoleOnly refuses an API key's attempt to add or remove a payout destination; only the console may, through vendoring.
+// @Summary Add or remove a payout destination (console only)
+// @Description API keys may not add or remove payout destinations; do it in the console. Keys can still list and read destinations and pay out to ones that exist and are active. Always answers 403 destination_console_only.
+// @Tags payouts
+// @Produce json
+// @Security APIKeyAuth
+// @Failure 401 {object} httperror.Response "Missing or invalid API key"
+// @Failure 403 {object} httperror.Response "Always: code destination_console_only"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /v1/payout-destinations [post]
+// @Router /v1/payout-destinations/{id} [delete]
+func (h *Handler) consoleOnly(c *gin.Context) {
+	h.deps.Fail(c, httperror.New(http.StatusForbidden, CodeDestinationConsoleOnly, "payout destinations are added and removed in the console only"))
 }
 
 // serviceListDestinations handles GET /internal/v1/apps/{app_id}/payout-destinations.
@@ -84,33 +108,37 @@ func (h *Handler) serviceListPayouts(c *gin.Context) {
 	h.listPayouts(c)
 }
 
-// createDestination handles POST /v1/payout-destinations.
-// @Summary Add a payout destination
-// @Description Adds a bank (by provider reference) or USDC destination. A new destination waits 24 hours before payouts to it are paid, and the business owners are emailed.
-// @Tags payouts
+// serviceCreateDestination handles POST /internal/v1/apps/{app_id}/payout-destinations.
+// @Summary Add a payout destination (service)
+// @Description For the vendoring console. Adds a bank (by provider reference) or USDC destination for the console user in requested_by. A new destination waits 24 hours before payouts to it are paid, and the business owners are emailed. Repeating finds the live one with the same address or bank reference. Audited as the system actor named after the vendoring service. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+// @Tags internal
 // @Accept json
 // @Produce json
-// @Security APIKeyAuth
-// @Param body body destinationRequest true "Destination"
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
+// @Param body body serviceDestinationRequest true "Destination and the console user who asked for it"
 // @Success 201 {object} DestinationView
-// @Success 200 {object} DestinationView "The destination already existed"
-// @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Key is not a secret key or lacks payouts:write"
+// @Success 200 {object} DestinationView "The destination already existed, or a replay"
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key or invalid body"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:write"
+// @Failure 404 {object} httperror.Response "No such business"
 // @Failure 409 {object} httperror.Response "Conflicts with the current state"
-// @Failure 429 {object} httperror.Response "Rate limit exceeded"
-// @Router /v1/payout-destinations [post]
-func (h *Handler) createDestination(c *gin.Context) {
+// @Failure 422 {object} httperror.Response "Invalid destination, or requested_by is not a console user"
+// @Router /internal/v1/apps/{app_id}/payout-destinations [post]
+func (h *Handler) serviceCreateDestination(c *gin.Context) {
 	who, err := h.caller(c)
 	if err != nil {
 		h.deps.Fail(c, err)
 		return
 	}
-	var req destinationRequest
+	var req serviceDestinationRequest
 	if err := httpapi.Bind(c, &req); err != nil {
 		h.deps.Fail(c, err)
 		return
 	}
-	row, created, err := h.svc.CreateDestination(c.Request.Context(), who, req)
+	who.RequestedBy = req.RequestedBy
+	row, created, err := h.svc.CreateDestination(c.Request.Context(), who, req.destinationRequest)
 	if err != nil {
 		h.deps.Fail(c, err)
 		return
@@ -180,21 +208,22 @@ func (h *Handler) getDestination(c *gin.Context) {
 	c.JSON(http.StatusOK, destinationView(row))
 }
 
-// removeDestination handles DELETE /v1/payout-destinations/{id}.
-// @Summary Remove a payout destination
-// @Description Removing twice returns the removed destination. Refused while a payout to the destination is still open.
-// @Tags payouts
+// serviceRemoveDestination handles DELETE /internal/v1/apps/{app_id}/payout-destinations/{id}.
+// @Summary Remove a payout destination (service)
+// @Description For the vendoring console. Removing twice returns the removed destination. Refused while a payout to the destination is still open. Audited as the system actor named after the vendoring service. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+// @Tags internal
 // @Produce json
-// @Security APIKeyAuth
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
 // @Param id path string true "Payout destination id"
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
 // @Success 200 {object} DestinationView
-// @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Key is not a secret key or lacks payouts:write"
-// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:write"
+// @Failure 404 {object} httperror.Response "No such business or destination"
 // @Failure 409 {object} httperror.Response "A payout to this destination is still open"
-// @Failure 429 {object} httperror.Response "Rate limit exceeded"
-// @Router /v1/payout-destinations/{id} [delete]
-func (h *Handler) removeDestination(c *gin.Context) {
+// @Router /internal/v1/apps/{app_id}/payout-destinations/{id} [delete]
+func (h *Handler) serviceRemoveDestination(c *gin.Context) {
 	who, err := h.caller(c)
 	if err != nil {
 		h.deps.Fail(c, err)

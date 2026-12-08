@@ -1,22 +1,28 @@
-// Serves /v1/treasury/deposit-addresses: GET lists the business's USDC deposit addresses and never writes; POST
-// makes the missing ones, behind an Idempotency-Key and an audit event. The app and actor come from the caller's
-// API key through the CallerOf function passed in, so this package does not decide how callers sign in.
+// Serves /v1/treasury/deposit-addresses (GET lists, POST makes missing ones behind an Idempotency-Key and an audit
+// event; app and actor come from the CallerOf function passed in) and the read-only internal lookup
+// /internal/v1/apps/:app_id/accounts/:address, which tells routing or vendoring whose customer wallet an address is.
 
 package provisioning
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	kitkey "github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
 )
+
+// CodeAccountNotFound is the error code sent when an address is not a wallet of the business's customers.
+const CodeAccountNotFound = "account_not_found"
 
 // Caller is the app a request acts for and who to name in the audit trail.
 type Caller struct {
@@ -40,6 +46,12 @@ type DepositAddressList struct {
 	Items []DepositAddressView `json:"items"`
 }
 
+// AccountOwnerView names the customer whose wallet an address is, and the address as stored.
+type AccountOwnerView struct {
+	CustomerID uuid.UUID `json:"customer_id"`
+	Address    string    `json:"address"`
+}
+
 // handler serves the provisioning routes.
 type handler struct {
 	deps   httpapi.Deps
@@ -57,6 +69,7 @@ func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.M
 			writes = append(writes, idempotent)
 		}
 		r.API.POST("/treasury/deposit-addresses", append(writes, h.createDepositAddresses)...)
+		r.Internal.GET("/apps/:app_id/accounts/:address", httpapi.RequireAccountLookup(d), h.accountOwner)
 	}
 }
 
@@ -107,6 +120,37 @@ func (h handler) createDepositAddresses(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, depositList(rows))
+}
+
+// accountOwner answers which of the business's customers holds a wallet at an address, without writing anything.
+// @Summary Find the customer behind a wallet address
+// @Description Lets the routing service (or vendoring) check that an address is a wallet of one of this business's customers, on any chain. EVM addresses match ignoring case; Solana addresses match exactly. Archived wallets still count. An unknown business, another business's wallet and an address that is not a wallet all answer 404 account_not_found. Read-only; rate limited per calling service.
+// @Tags internal
+// @Produce json
+// @Param app_id path int true "Business id"
+// @Param address path string true "EVM (0x...) or Solana (base58) address"
+// @Success 200 {object} provisioning.AccountOwnerView
+// @Failure 401 {object} httperror.Response "Missing or invalid service token"
+// @Failure 403 {object} httperror.Response "Token is not from the routing or vendoring service, or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "Not a wallet of this business's customers (code account_not_found)"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Security ServiceAuth
+// @Router /internal/v1/apps/{app_id}/accounts/{address} [get]
+func (h handler) accountOwner(c *gin.Context) {
+	caller, ok := httpapi.ServiceCallerFrom(c.Request.Context())
+	if !ok {
+		h.deps.Fail(c, httperror.Forbidden("this service may not do this"))
+		return
+	}
+	row, err := h.svc.WalletOwner(c.Request.Context(), caller.AppID, c.Param("address"))
+	if errors.Is(err, store.ErrNotFound) {
+		err = httperror.New(http.StatusNotFound, CodeAccountNotFound, "no customer of this business has a wallet at this address")
+	}
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, AccountOwnerView{CustomerID: row.CustomerID, Address: row.Address})
 }
 
 // depositList turns stored deposit addresses into the list the API returns.

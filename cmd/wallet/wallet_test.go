@@ -1,7 +1,7 @@
 // Checks the wiring that decides who may call what: /v1 refuses publishable and unscoped keys, /admin/v1 inactive staff,
-// the vendoring routes other services, unknown businesses and writes without wallet:write or a retry key; callers never
-// share a retry answer; the login check refuses unsafe roles; every changing route is audited or has a reviewed reason.
-// Needs POSTGRES_TEST_DSN.
+// the vendoring routes other services (routing reaches only the account lookup), unknown businesses and writes without
+// wallet:write or a retry key; callers share no retry answer; the login check refuses unsafe roles; every changing route
+// is audited or has a reviewed reason. Needs POSTGRES_TEST_DSN.
 
 package main
 
@@ -10,6 +10,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/payout"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/provisioning"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/testdb"
 )
 
@@ -47,7 +49,71 @@ func testConfig() config.Config {
 		},
 		Secrets:   config.Secrets{IdempotencyKey: "test-hmac-key"},
 		Vendoring: config.Vendoring{Issuer: "ultrafinance-vendoring-service"},
+		Routing:   config.Routing{Issuer: "ultrafinance-routing-service"},
 	}
+}
+
+// TestVendoringPayoutDestinations checks vendoring alone adds and removes a business's payout destinations, with
+// wallet:write and a retry key, that a replay changes nothing, and that each change is audited as vendoring.
+func TestVendoringPayoutDestinations(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	testdb.Seed(t, d.Admin)
+	biz := testdb.App(t, d.Admin)
+	user := testdb.ConsoleUser(t, d.Admin)
+	signers, verifier := testdb.ServiceSigners(t, "ultrafinance-vendoring-service", "ultrafinance-routing-service")
+	vendoring, routing := signers[0], signers[1]
+	e := routerWith(t, d, httpapi.Guards{Service: gin.HandlersChain{auth.RequireServiceJWT(verifier, "wallet", httpapi.ScopeInternalRead)}})
+	send := func(from *auth.Signer, method, path, key, body string, scopes ...string) *httptest.ResponseRecorder {
+		token, err := from.ServiceTokenWithScopes("wallet", scopes...)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		return w
+	}
+	rw := []string{httpapi.ScopeInternalRead, httpapi.ScopeInternalWrite}
+	base := "/internal/v1/apps/" + strconv.Itoa(biz.AppID) + "/payout-destinations"
+	body := `{"kind":"usdc","label":"Ops","chain_id":"` + testdb.ChainBase + `","address":"0xABCDEF0000000000000000000000000000000001","requested_by":"` + user.ID.String() + `"}`
+	require.Equal(t, http.StatusForbidden, send(routing, http.MethodPost, base, "d1", body, rw...).Code, "routing may not add destinations")
+	require.Equal(t, http.StatusForbidden, send(vendoring, http.MethodPost, base, "d1", body, httpapi.ScopeInternalRead).Code, "adding needs wallet:write")
+	require.Equal(t, http.StatusBadRequest, send(vendoring, http.MethodPost, base, "", body, rw...).Code, "adding needs a retry key")
+	require.Equal(t, http.StatusBadRequest, send(vendoring, http.MethodPost, base, "d0", `{"kind":"usdc","label":"Ops"}`, rw...).Code, "adding needs requested_by")
+	require.Equal(t, http.StatusNotFound, send(vendoring, http.MethodPost, "/internal/v1/apps/999999999/payout-destinations", "d1", body, rw...).Code)
+	stranger := strings.Replace(body, user.ID.String(), uuid.NewString(), 1)
+	require.Equal(t, http.StatusUnprocessableEntity, send(vendoring, http.MethodPost, base, "d3", stranger, rw...).Code, "requested_by must be a console user")
+	created := send(vendoring, http.MethodPost, base, "d1", body, rw...)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	replay := send(vendoring, http.MethodPost, base, "d1", body, rw...)
+	require.Equal(t, created.Code, replay.Code)
+	require.JSONEq(t, created.Body.String(), replay.Body.String())
+	again := send(vendoring, http.MethodPost, base, "d2", body, rw...)
+	require.Equal(t, http.StatusOK, again.Code, "the live destination is found, not made twice")
+	var dest payout.DestinationView
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &dest))
+	require.Equal(t, "0xabcdef0000000000000000000000000000000001", *dest.Address)
+	one := base + "/" + dest.ID.String()
+	require.Equal(t, http.StatusForbidden, send(routing, http.MethodDelete, one, "r1", "", rw...).Code, "routing may not remove destinations")
+	require.Equal(t, http.StatusBadRequest, send(vendoring, http.MethodDelete, one, "", "", rw...).Code, "removing needs a retry key")
+	for _, key := range []string{"r1", "r1", "r2"} {
+		w := send(vendoring, http.MethodDelete, one, key, "", rw...)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var removed payout.DestinationView
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &removed))
+		require.Equal(t, "removed", removed.Status)
+	}
+	var actions []string
+	err := d.Admin.NewSelect().Table("audit_event").Column("action").
+		Where("scope_type = 'app'").Where("scope_id = ?", biz.AppID).
+		Where("actor_type = 'system'").Where("actor_id = 'ultrafinance-vendoring-service'").
+		Where("action LIKE 'payout_destination.%'").Order("seq").Scan(ctx, &actions)
+	require.NoError(t, err)
+	require.Equal(t, []string{"payout_destination.create", "payout_destination.remove"}, actions)
 }
 
 // staffSigner starts a key server and returns a signer for staff tokens and a verifier that trusts it.
@@ -79,6 +145,7 @@ func routerWith(t *testing.T, d testdb.DB, guards httpapi.Guards) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	a := &app{cfg: testConfig(), log: zap.NewNop(), db: pools{app: d.App, platform: d.Platform, recon: d.Reconciler}}
 	a.payouts = payout.NewService(d.App.DB, zap.NewNop(), nil, nil, nil, nil)
+	a.provision = provisioning.NewService(d.App.DB, nil, nil, provisioning.Options{})
 	e := gin.New()
 	httpapi.Register(e, httpapi.Deps{DB: d.App, Log: zap.NewNop(), Cfg: a.cfg, Errors: httpapi.NewErrorMapper()}, guards, "{}", a.modules()...)
 	return e
@@ -119,6 +186,9 @@ func TestVendoringRoutes(t *testing.T) {
 	}
 	lookup := sendAs(routing, http.MethodGet, "/internal/v1/solana/accounts/"+sol.NewWallet().PublicKey().String(), "", httpapi.ScopeInternalRead, httpapi.ScopeSolanaSign)
 	require.Equal(t, http.StatusNotFound, lookup.Code, "routing's own routes are unchanged")
+	owner := sendAs(routing, http.MethodGet, base+"/accounts/"+sol.NewWallet().PublicKey().String(), "", httpapi.ScopeInternalRead)
+	require.Equal(t, http.StatusNotFound, owner.Code, "routing may use the account lookup")
+	require.Contains(t, owner.Body.String(), `"account_not_found"`)
 	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards?status=pending&limit=10"} {
 		w := send(http.MethodGet, base+path, "", httpapi.ScopeInternalRead)
 		require.Equal(t, http.StatusOK, w.Code, path)
@@ -273,7 +343,7 @@ func TestRuntimeRoleCheck(t *testing.T) {
 
 // audited names the audit event each changing route writes; a name ending in * is built in code from that prefix.
 var audited = map[string]string{
-	"DELETE /v1/payout-destinations/:id":                                    "payout_destination.remove",
+	"DELETE /internal/v1/apps/:app_id/payout-destinations/:id":              "payout_destination.remove",
 	"POST /admin/v1/accounting-periods":                                     "ledger.period_opened",
 	"POST /admin/v1/accounting-periods/:id/close":                           "ledger.period_*",
 	"POST /admin/v1/apps/:app_id/payouts/:id/cancel":                        "payout.cancel",
@@ -305,19 +375,21 @@ var audited = map[string]string{
 	"POST /admin/v1/unattributed/:id/return/retry":                          "ledger.unattributed_return_retried",
 	"POST /v1/customers/:id/allocations":                                    "allocation.create",
 	"POST /v1/customers/:id/deallocations":                                  "deallocation.create",
-	"POST /v1/payout-destinations":                                          "payout_destination.create",
-	"POST /v1/payouts":                                                      "payout.create",
-	"POST /v1/referral-rewards/:id/cancel":                                  "referral.reward_cancelled",
-	"POST /internal/v1/apps/:app_id/referral-rewards/:id/cancel":            "referral.reward_cancelled",
-	"POST /internal/v1/apps/:app_id/referral-rewards/:id/paid":              "referral.reward_marked_paid",
-	"POST /v1/referral-rewards/:id/paid":                                    "referral.reward_marked_paid",
-	"POST /v1/treasury/deposit-addresses":                                   "deposit_address.created",
-	"PUT /admin/v1/apps/:app_id/trading-limits":                             "trading_limits.set",
-	"PUT /admin/v1/platform/wallets/:wallet_id/float-rules/:asset_id":       "till_float_rule.set",
+	"POST /internal/v1/apps/:app_id/payout-destinations":                    "payout_destination.create",
+	"POST /v1/payouts":                                                "payout.create",
+	"POST /v1/referral-rewards/:id/cancel":                            "referral.reward_cancelled",
+	"POST /internal/v1/apps/:app_id/referral-rewards/:id/cancel":      "referral.reward_cancelled",
+	"POST /internal/v1/apps/:app_id/referral-rewards/:id/paid":        "referral.reward_marked_paid",
+	"POST /v1/referral-rewards/:id/paid":                              "referral.reward_marked_paid",
+	"POST /v1/treasury/deposit-addresses":                             "deposit_address.created",
+	"PUT /admin/v1/apps/:app_id/trading-limits":                       "trading_limits.set",
+	"PUT /admin/v1/platform/wallets/:wallet_id/float-rules/:asset_id": "till_float_rule.set",
 }
 
 // unaudited names each changing route that writes no audit event, with the reason that was reviewed.
 var unaudited = map[string]string{
+	"DELETE /v1/payout-destinations/:id": "always refused with 403 destination_console_only; destinations are removed through vendoring's audited internal route",
+	"POST /v1/payout-destinations":       "always refused with 403 destination_console_only; destinations are added through vendoring's audited internal route",
 	"POST /admin/v1/reconciliation/runs": "compares the ledger with the chain and stores the result as a reconciliation_run row; nothing is moved, and resolving a result is audited",
 	"POST /webhooks/fiat/:provider":      "a provider callback checked by its signature, not a person; the transfer changes it causes are audited as fiat_transfer.* and deposit.credited by the system actor",
 }

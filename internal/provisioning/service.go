@@ -12,6 +12,8 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/lock"
+	"github.com/ethereum/go-ethereum/common"
+	sol "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
@@ -356,4 +358,30 @@ func normalize(family, address string) string {
 		return strings.ToLower(address)
 	}
 	return address
+}
+
+// WalletOwner returns the business's customer wallet at address on any chain, EVM ignoring case and Solana exactly, or store.ErrNotFound.
+func (s *Service) WalletOwner(ctx context.Context, appID int, address string) (model.CustomerWallet, error) {
+	var row model.CustomerWallet
+	family, ok := addressFamily(address)
+	if !ok {
+		return row, store.ErrNotFound
+	}
+	err := s.db.NewSelect().Model(&row).Column("customer_id", "address").
+		Where("chain_family = ?", family).
+		Where("address = ?", normalize(family, address)).
+		Where("app_id = ?", appID).
+		Scan(ctx)
+	return row, store.Wrap(err)
+}
+
+// addressFamily names the chain family an address is written for: a 0x-prefixed hex address is EVM, a base58 public key Solana.
+func addressFamily(address string) (string, bool) {
+	if len(address) == 2+2*common.AddressLength && common.IsHexAddress(address) {
+		return familyEVM, true
+	}
+	if _, err := sol.PublicKeyFromBase58(address); err == nil {
+		return familySolana, true
+	}
+	return "", false
 }

@@ -30,8 +30,7 @@ type config struct {
 	CustomerID     string
 	Amount         string
 	DepositChain   string
-	PayoutChain    string
-	PayoutAddress  string
+	PayoutDest     string
 	PayoutAmount   string
 	PayoutAssetID  int
 	Network        string
@@ -45,7 +44,7 @@ type config struct {
 // needed is the treasury balance the run needs: the allocation plus any payout.
 func (c config) needed() *big.Int {
 	total, _ := new(big.Int).SetString(c.Amount, 10)
-	if c.PayoutAddress != "" {
+	if c.PayoutDest != "" {
 		if p, ok := new(big.Int).SetString(c.PayoutAmount, 10); ok {
 			total.Add(total, p)
 		}
@@ -94,13 +93,12 @@ func parseFlags(args []string, getenv func(string) string, errOut io.Writer) (co
 	fs.StringVar(&c.CustomerID, "customer-id", "", "an active customer of the API key's app, created in the vendoring service")
 	fs.StringVar(&c.Amount, "amount", "2000000", "allocation in USDC base units; the first funding must be above 1 USDC")
 	fs.StringVar(&c.DepositChain, "deposit-chain", "base", "chain whose deposit address is printed for funding")
-	fs.StringVar(&c.PayoutChain, "payout-chain", "base", "chain of the payout address")
-	fs.StringVar(&c.PayoutAddress, "payout-address", "", "USDC address to pay out to; empty skips the payout")
+	fs.StringVar(&c.PayoutDest, "payout-destination", "", "id of a USDC payout destination added in the console; empty skips the payout")
 	fs.StringVar(&c.PayoutAmount, "payout-amount", "1000000", "payout in USDC base units")
 	fs.IntVar(&c.PayoutAssetID, "payout-asset-id", 0, "asset id of USDC on the payout chain")
 	fs.StringVar(&c.Network, "network", "", "set to testnet to confirm the network when the service does not report it")
 	fs.BoolVar(&c.AllowMainnet, "i-know-this-is-mainnet", false, "allow running against a mainnet deployment")
-	fs.BoolVar(&c.SkipWait, "skip-wait", false, "skip the payout while the new destination is in its 24 hour wait")
+	fs.BoolVar(&c.SkipWait, "skip-wait", false, "skip the payout while the destination is in its 24 hour wait")
 	fs.DurationVar(&c.PollEvery, "poll", 5*time.Second, "how often to poll while waiting")
 	fs.DurationVar(&c.MoveTimeout, "move-timeout", 10*time.Minute, "how long to wait for a movement or payout")
 	fs.DurationVar(&c.DepositTimeout, "deposit-timeout", 30*time.Minute, "how long to wait for the treasury to be funded")
@@ -126,8 +124,8 @@ func (c config) validate() error {
 		return errors.New("--customer-id is required")
 	case c.Network != "" && c.Network != "testnet" && c.Network != "mainnet":
 		return errors.New("--network must be testnet or mainnet")
-	case c.PayoutAddress != "" && c.PayoutAssetID <= 0:
-		return errors.New("--payout-asset-id is required with --payout-address")
+	case c.PayoutDest != "" && c.PayoutAssetID <= 0:
+		return errors.New("--payout-asset-id is required with --payout-destination")
 	case c.PollEvery <= 0 || c.MoveTimeout <= 0 || c.DepositTimeout <= 0:
 		return errors.New("--poll and the timeouts must be positive")
 	}

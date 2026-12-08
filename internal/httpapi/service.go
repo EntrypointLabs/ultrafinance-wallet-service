@@ -1,11 +1,12 @@
-// Internal routes the vendoring console calls for one business: RequireVendoringApp lets only VENDORING_ISSUER's tokens
-// through, reads the business from the app_id path parameter, answers 404 when there is none and saves it with the
-// calling service on the request, so the /v1 handlers serve it. ServiceIdempotencyCaller files retry keys under it.
+// Internal routes other services call for one business: RequireVendoringApp lets only VENDORING_ISSUER's tokens through,
+// answers 404 for an unknown business and saves it with the calling service on the request, so the /v1 handlers serve
+// it; RequireAccountLookup also lets ROUTING_ISSUER in. ServiceIdempotencyCaller files retry keys under the business.
 
 package httpapi
 
 import (
 	"context"
+	"slices"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
@@ -28,6 +29,17 @@ type serviceCallerKey struct{}
 
 // RequireVendoringApp lets only the vendoring service through, for a business that exists, and saves both on the request.
 func RequireVendoringApp(d Deps) gin.HandlerFunc {
+	return requireServiceApp(d, true, d.Cfg.Vendoring.Issuer)
+}
+
+// RequireAccountLookup lets the vendoring or routing service through for a business id and saves both on the request; it
+// skips the business check, so an unknown business reads as an unknown account.
+func RequireAccountLookup(d Deps) gin.HandlerFunc {
+	return requireServiceApp(d, false, d.Cfg.Vendoring.Issuer, d.Cfg.Routing.Issuer)
+}
+
+// requireServiceApp lets only tokens from issuers through, checks the business exists when mustExist is set, and saves both on the request.
+func requireServiceApp(d Deps, mustExist bool, issuers ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims, ok := auth.ClaimsFrom(c)
 		if !ok {
@@ -35,13 +47,13 @@ func RequireVendoringApp(d Deps) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if claims.Issuer != d.Cfg.Vendoring.Issuer {
+		if !slices.Contains(issuers, claims.Issuer) {
 			d.Fail(c, httperror.Forbidden("this service may not do this"))
 			c.Abort()
 			return
 		}
 		appID, err := ParamAppID(c)
-		if err == nil {
+		if err == nil && mustExist {
 			err = appExists(c.Request.Context(), d, appID)
 		}
 		if err != nil {
@@ -67,7 +79,7 @@ func appExists(ctx context.Context, d Deps, appID int) error {
 	return nil
 }
 
-// ServiceCallerFrom returns the business and service RequireVendoringApp saved on a request's context.
+// ServiceCallerFrom returns the business and service RequireVendoringApp or RequireAccountLookup saved on a request's context.
 func ServiceCallerFrom(ctx context.Context) (ServiceCaller, bool) {
 	s, ok := ctx.Value(serviceCallerKey{}).(ServiceCaller)
 	return s, ok

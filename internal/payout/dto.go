@@ -11,7 +11,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 )
 
-// destinationRequest is the body of POST /v1/payout-destinations.
+// destinationRequest is a payout destination to add, as vendoring sends it for the console.
 type destinationRequest struct {
 	Kind               string `json:"kind" binding:"required,oneof=bank usdc"`
 	Label              string `json:"label" binding:"required,min=1,max=100"`
@@ -19,6 +19,12 @@ type destinationRequest struct {
 	Address            string `json:"address" binding:"omitempty,max=64"`
 	Provider           string `json:"provider" binding:"omitempty,max=64"`
 	ProviderAccountRef string `json:"provider_account_ref" binding:"omitempty,max=255"`
+}
+
+// serviceDestinationRequest is the body of POST /internal/v1/apps/{app_id}/payout-destinations: a destination and the console user who asked for it.
+type serviceDestinationRequest struct {
+	destinationRequest
+	RequestedBy uuid.UUID `json:"requested_by" binding:"required"`
 }
 
 // payoutRequest is the body of POST /v1/payouts.

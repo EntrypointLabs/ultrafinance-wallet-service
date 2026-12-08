@@ -106,8 +106,8 @@ func (f *fakeService) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("GET /v1/customers/{id}/balance", business(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, balanceView{Allocated: "2000000", Venue: "2000000"})
 	}))
-	mux.HandleFunc("POST /v1/payout-destinations", business(func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, destinationView{ID: "d1", Status: "active", ActiveFrom: f.destActiveFrom})
+	mux.HandleFunc("GET /v1/payout-destinations/{id}", business(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, destinationView{ID: r.PathValue("id"), Status: "active", ActiveFrom: f.destActiveFrom})
 	}))
 	mux.HandleFunc("POST /v1/payouts", business(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, payoutView{ID: "p1", Amount: "1000000", Status: "requested"})
@@ -137,7 +137,7 @@ func runAgainst(t *testing.T, f *fakeService, extra ...string) (int, string) {
 	srv := httptest.NewServer(f.handler(t))
 	t.Cleanup(srv.Close)
 	env := map[string]string{"WALLETSMOKE_API_KEY": "api-key", "WALLETSMOKE_STAFF_TOKEN": "staff-token"}
-	args := append([]string{"--url", srv.URL, "--run-id", "r1", "--customer-id", "c1", "--poll", "1ms", "--payout-address", "0xdef", "--payout-asset-id", "1"}, extra...)
+	args := append([]string{"--url", srv.URL, "--run-id", "r1", "--customer-id", "c1", "--poll", "1ms", "--payout-destination", "d1", "--payout-asset-id", "1"}, extra...)
 	var out, errOut bytes.Buffer
 	code := run(context.Background(), args, func(k string) string { return env[k] }, &out, &errOut)
 	return code, out.String() + errOut.String()
@@ -150,7 +150,7 @@ func TestFullRunPasses(t *testing.T) {
 	require.Equal(t, 0, code, out)
 	require.Contains(t, out, "all steps passed")
 	require.Contains(t, out, "send test USDC on base to 0xabc")
-	require.ElementsMatch(t, []string{"smoke-r1-deposit-addresses", "smoke-r1-allocate", "smoke-r1-deallocate", "smoke-r1-destination", "smoke-r1-payout"}, f.writes)
+	require.ElementsMatch(t, []string{"smoke-r1-deposit-addresses", "smoke-r1-allocate", "smoke-r1-deallocate", "smoke-r1-payout"}, f.writes)
 }
 
 // TestRefusesMainnet stops before any write when the service reports mainnet.
@@ -220,7 +220,7 @@ func TestFlagChecks(t *testing.T) {
 	}{
 		"no api key":   {map[string]string{"WALLETSMOKE_STAFF_TOKEN": "s"}, []string{"--run-id", "r", "--customer-id", "c"}, "WALLETSMOKE_API_KEY"},
 		"bad run id":   {map[string]string{"WALLETSMOKE_API_KEY": "k", "WALLETSMOKE_STAFF_TOKEN": "s"}, []string{"--run-id", "a b", "--customer-id", "c"}, "--run-id"},
-		"payout asset": {map[string]string{"WALLETSMOKE_API_KEY": "k", "WALLETSMOKE_STAFF_TOKEN": "s"}, []string{"--run-id", "r", "--customer-id", "c", "--payout-address", "0x1"}, "--payout-asset-id"},
+		"payout asset": {map[string]string{"WALLETSMOKE_API_KEY": "k", "WALLETSMOKE_STAFF_TOKEN": "s"}, []string{"--run-id", "r", "--customer-id", "c", "--payout-destination", "d1"}, "--payout-asset-id"},
 		"bad amount":   {map[string]string{"WALLETSMOKE_API_KEY": "k", "WALLETSMOKE_STAFF_TOKEN": "s"}, []string{"--run-id", "r", "--customer-id", "c", "--amount", "1.5"}, "--amount"},
 	}
 	for name, tc := range cases {

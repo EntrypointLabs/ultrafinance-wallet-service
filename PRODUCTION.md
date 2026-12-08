@@ -116,8 +116,8 @@ All under `/admin/v1/platform`, with an `Idempotency-Key`. The RUNBOOK has the r
 
 | Caller | Service-token scopes |
 | --- | --- |
-| Routing service | `wallet:read`, `hyperliquid:sign`, `solana:sign` (no other caller may hold `hyperliquid:sign` or `solana:sign`) |
-| Vendoring service | `wallet:read` (payouts, payout destinations, referral rewards, treasury) and `wallet:write` (cancel or mark paid a referral reward); those routes also need the token's issuer to be `VENDORING_ISSUER`, so no other service may call them |
+| Routing service | `wallet:read`, `hyperliquid:sign`, `solana:sign` (no other caller may hold `hyperliquid:sign` or `solana:sign`); with `wallet:read` and its issuer `ROUTING_ISSUER` it may also call `GET /internal/v1/apps/{app_id}/accounts/{address}`, and no other business route |
+| Vendoring service | `wallet:read` (payouts, payout destinations, referral rewards, treasury) and `wallet:write` (add or remove a payout destination, which API keys may not; cancel or mark paid a referral reward); those routes also need the token's issuer to be `VENDORING_ISSUER`, so no other service may call them |
 | Other internal callers | `wallet:read`, and `wallet:write` only if they write |
 
 The wallet calls vendoring too, for each business's prediction venue switches: its tokens carry `vendoring:read` for the audience `VENDORING_AUDIENCE`.
@@ -421,6 +421,7 @@ Every variable in the root `.env.example`, by provider, with the name docker com
 | `WALLET_VENDORING_URL` | wallet (`VENDORING_URL`) | b | `https://<vendoring>`; empty refuses every World and Jupiter prediction order. Vendoring must list `ultrafinance-wallet-service=https://<wallet>/.well-known/jwks.json` in its `AUTH_SERVICE_ISSUERS` and grant the wallet `vendoring:read`. |
 | `WALLET_VENDORING_AUDIENCE` / `_VENUE_CACHE_TTL` / `_TIMEOUT` | wallet | c | `ultrafinance-vendoring-service` (vendoring's `AUTH_AUDIENCE`) / `5s` / `5s`. |
 | `WALLET_VENDORING_ISSUER` | wallet (`VENDORING_ISSUER`) | c | `ultrafinance-vendoring-service`, vendoring's `SERVICE_NAME`. The only issuer allowed on the console's `/internal/v1/apps/{app_id}/` payout, referral-reward and treasury routes. |
+| `WALLET_ROUTING_ISSUER` | wallet (`ROUTING_ISSUER`) | c | `ultrafinance-routing-service`, routing's `SERVICE_NAME`. Allowed, beside `VENDORING_ISSUER`, on `GET /internal/v1/apps/{app_id}/accounts/{address}` only, which routing uses to check an API key's business owns an account. |
 | `VENDORING_AUTH_SIGNING_KEY` / `_KEY_ID` | vendoring | a | ML-DSA-65 key and production kid; release requires `ROUTING_URL`, which requires them. Served at vendoring's `/.well-known/jwks.json`. Secret. |
 | `VENDORING_AUTH_AUDIENCE` / `_SERVICE_ISSUERS` | vendoring | b | `ultrafinance-vendoring-service` / `ultrafinance-wallet-service=https://<wallet>/.well-known/jwks.json`, so the wallet can read prediction venue switches. |
 

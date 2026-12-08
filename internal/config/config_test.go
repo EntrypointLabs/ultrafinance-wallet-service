@@ -144,6 +144,15 @@ func TestVendoringSettings(t *testing.T) {
 	require.ErrorContains(t, (&Auth{Audience: "wallet", SigningKey: "k"}).Validate(), "AUTH_SIGNING_KEY_ID")
 }
 
+// TestRoutingSettings checks the routing issuer defaults to the routing service's name and may not be empty.
+func TestRoutingSettings(t *testing.T) {
+	var r Routing
+	require.NoError(t, env.Parse(&r))
+	require.NoError(t, r.Validate())
+	require.Equal(t, "ultrafinance-routing-service", r.Issuer)
+	require.ErrorContains(t, (&Routing{}).Validate(), "ROUTING_ISSUER")
+}
+
 // TestMainnetNeedsRedis checks mainnet refuses to start without Redis for shared rate limits and testnet does not.
 func TestMainnetNeedsRedis(t *testing.T) {
 	require.ErrorContains(t, Config{Deployment: Deployment{Network: NetworkMainnet}}.checkMainnetRedis(), "REDIS_BUSINESS_ADDRS")

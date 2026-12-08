@@ -406,7 +406,7 @@ func (a *app) modules() []httpapi.Module {
 		referral.Module(referral.NewService(a.db.app.DB), movementCaller, idem),
 		builderfee.Module(builderfee.NewSweeper(a.db.app.DB, a.mover)),
 		movement.Module(movementCaller),
-		payout.Module(a.payouts, payoutCaller),
+		payout.Module(a.payouts, payoutCaller, idem),
 		platformsetup.Module(a.setup),
 		reserve.Module(a.reserve),
 		settlement.Module(),
