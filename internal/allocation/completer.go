@@ -1,8 +1,7 @@
-// What happens when an allocation's or deallocation's transfer finishes. Both completers run inside the movement
-// worker's transaction, after the movement is marked done: they write the webhook and audit event first and the
-// ledger posts last. Every ledger key comes from the movement or venue account id, so running twice posts once.
-// A Solana venue's funding and return book against the customer's one Solana wallet holding, whichever venue they name.
-// When the ledger refuses the closing post, Refused only emits the failed webhook; staff settle the rest.
+// What happens when an allocation's or deallocation's transfer finishes, inside the movement worker's transaction: the
+// webhook and audit event first, the ledger posts last, keyed by movement or venue account id so a rerun posts once.
+// Solana venues book against the customer's one Solana wallet holding. If the ledger refuses the closing post, Refused
+// only emits the failed webhook and staff settle the rest.
 
 package allocation
 

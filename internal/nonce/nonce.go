@@ -1,8 +1,7 @@
-// Hands out EVM transaction numbers from the wallet_nonce table, one writer per sending address. Take hands out
-// the next number and moves the counter on in one upsert, which holds the row lock until the caller's
-// transaction ends, so two sends from the same address can never get the same number. AtLeast raises the
-// counter to the chain's own pending count when we fall behind it, and never lowers it.
-
+// Package nonce hands out EVM transaction numbers from the wallet_nonce table, one writer per sending address. Take
+// hands out the next number in one upsert that holds the row lock until the caller's transaction ends, so two sends
+// never share a number. AtLeast raises the counter to the chain's own pending count when we fall behind it, and never
+// lowers it.
 package nonce
 
 import (

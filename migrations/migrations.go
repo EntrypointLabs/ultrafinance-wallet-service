@@ -1,8 +1,6 @@
-// Builds every .sql file of this directory into the program with go:embed and returns them as the list the
-// bun migrator applies in file name order, together with the names of the wallet service's own bookkeeping
-// tables so its migrations never mix with the vendoring service's in the shared database. Apply migrates and
-// seeds under one advisory lock, so replicas starting together queue and the work is done once.
-
+// Package migrations embeds every .sql file of this directory and returns them as the list the bun migrator applies in
+// name order, with the wallet service's own bookkeeping table names so its migrations never mix with the vendoring
+// service's in the shared database. Apply migrates and seeds under one advisory lock, so the work is done once.
 package migrations
 
 import (

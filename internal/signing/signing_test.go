@@ -1,16 +1,13 @@
-// Tests for the signing gate, service and signers against Postgres 18, a fake Privy, a fake EVM chain and a stand-in
-// Hyperliquid server: gate refusals, till caps, one signature per leg across replicas, key rotation, a tampering signer,
-// the CCTP approval, Hyperliquid and Solana venue trade signatures and their refusals and limits, the Base and Solana
-// till code checks, and the signature record: one signed row per signature, refusals kept once per window, and a
-// business reading only its own rows. Each ends by checking every unit of the ledger nets to zero.
+// Tests the signing gate, service and signers against Postgres 18 and fake Privy, EVM and Hyperliquid servers: gate
+// refusals, till caps and code checks, one signature per leg across replicas, key rotation, a tampering signer, venue
+// trade signatures and limits, and the signature record (one signed row each, refusals once per window, businesses see
+// only their own). Each ends by checking the ledger nets to zero.
 
 package signing
 
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -75,6 +72,8 @@ type fakePrivy struct {
 	solKeys      map[string]sol.PrivateKey
 	// slow is how long each signature takes, standing in for a Privy round trip.
 	slow time.Duration
+	// dropOthers makes Privy hand back a Solana transaction with only its own signature.
+	dropOthers bool
 }
 
 // pause waits as long as slow says before a signature is made.
@@ -166,6 +165,9 @@ func (f *fakePrivy) SolanaSignTransaction(_ context.Context, walletID, _, txBase
 		return "", err
 	}
 	tx.Signatures[0] = sig
+	for i := 1; f.dropOthers && i < len(tx.Signatures); i++ {
+		tx.Signatures[i] = sol.Signature{}
+	}
 	out, err := tx.MarshalBinary()
 	return base64.StdEncoding.EncodeToString(out), err
 }
@@ -1133,20 +1135,10 @@ func TestTradeSigner(t *testing.T) {
 func internalEngine(t *testing.T, module httpapi.Module) (*auth.Signer, *gin.Engine) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	seed := make([]byte, ed25519.SeedSize)
-	_, err := rand.Read(seed)
-	require.NoError(t, err)
-	routing, err := auth.NewSigner("routing", base64.StdEncoding.EncodeToString(seed), "k1")
-	require.NoError(t, err)
-	keys := httptest.NewServer(routing.JWKSHandler())
-	t.Cleanup(keys.Close)
-	fetcher, err := auth.NewJWKSFetcher(auth.Issuer{Name: "routing", JWKSURL: keys.URL + auth.JWKSPath, Kind: auth.Service})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = fetcher.Close() })
-	require.NoError(t, fetcher.FetchOnStartup(context.Background()))
+	routing, verifier := testdb.ServiceSigner(t, "routing")
 	engine := gin.New()
 	deps := httpapi.Deps{Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}
-	internal := engine.Group("/internal/v1", auth.RequireServiceJWT(auth.NewVerifier(fetcher), "wallet", httpapi.ScopeInternalRead))
+	internal := engine.Group("/internal/v1", auth.RequireServiceJWT(verifier, "wallet", httpapi.ScopeInternalRead))
 	module(deps, httpapi.Routes{Internal: internal, Admin: engine.Group("/admin/v1")})
 	return routing, engine
 }
@@ -1958,7 +1950,7 @@ func (f *fixture) solanaCustomer(app model.App) solanaCustomer {
 	f.privy.mu.Lock()
 	f.privy.solKeys[cw.PrivyWalletID] = key
 	f.privy.mu.Unlock()
-	for _, venue := range []string{"world", "jupiter", "phoenix"} {
+	for _, venue := range []string{"world", "jupiter", "phoenix", "jupiter_pm"} {
 		f.insert(&model.VenueAccount{AppID: app.AppID, CustomerID: customer.ID, Venue: venue, AccountAddress: cw.Address})
 	}
 	return solanaCustomer{customer: customer, key: key}
@@ -2002,7 +1994,7 @@ func TestSolanaTradeSigner(t *testing.T) {
 	f.listVenueMarket(app, "world", "predictions", "WIN-YES", "listed", nil, true, nil)
 	venues := SolanaVenues{Programs: map[string][]sol.PublicKey{"jupiter": {testJupiter}, "phoenix": {testPhoenix}, "world": {testWorld}}, MaxComputeUnitPrice: 1000}
 	rates := middleware.NewMemoryRateLimitStore(100, time.Minute)
-	limits := NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000})
+	limits := NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000}).WithPredictionVenues(switchedOn("world", "jupiter_pm"))
 	signer := NewSolanaTradeSigner(f.d.App.DB, f.privy, limits, venues, nil)
 	privyCalls := func() int {
 		f.privy.mu.Lock()
@@ -2218,19 +2210,20 @@ func TestSolanaTradeSigner(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, lookup(me.String(), httpapi.ScopeInternalRead).Code)
 		w = lookup(me.String(), httpapi.ScopeInternalRead, httpapi.ScopeSolanaSign)
 		require.Equal(t, http.StatusOK, w.Code)
-		require.JSONEq(t, fmt.Sprintf(`{"app_id":%d,"customer_id":%q,"venues":["jupiter","phoenix","world"],"spot_fee_tenth_bps":150}`, app.AppID, c.customer.ID), w.Body.String(),
+		require.JSONEq(t, fmt.Sprintf(`{"app_id":%d,"customer_id":%q,"venues":["jupiter","jupiter_pm","phoenix","world"],"spot_fee_tenth_bps":150}`, app.AppID, c.customer.ID), w.Body.String(),
 			"the spot fee less the referee's 25 percent discount")
 		require.Equal(t, http.StatusNotFound, lookup(solanaOwner(t), httpapi.ScopeInternalRead, httpapi.ScopeSolanaSign).Code)
 		require.Equal(t, http.StatusNotFound, lookup("not-an-address", httpapi.ScopeInternalRead, httpapi.ScopeSolanaSign).Code)
 
 		cases := map[error]int{
-			ErrSolanaTxRefused:        http.StatusUnprocessableEntity,
-			ErrRequestReused:          http.StatusConflict,
-			providercall.ErrKeyReused: http.StatusConflict,
-			ErrTradeRefused:           http.StatusUnprocessableEntity,
-			ErrNoTradingAccount:       http.StatusNotFound,
-			ErrCustomerNotActive:      http.StatusLocked,
-			RateLimitedError{Wait: 1}: http.StatusTooManyRequests,
+			ErrSolanaTxRefused:             http.StatusUnprocessableEntity,
+			ErrRequestReused:               http.StatusConflict,
+			providercall.ErrKeyReused:      http.StatusConflict,
+			ErrTradeRefused:                http.StatusUnprocessableEntity,
+			ErrNoTradingAccount:            http.StatusNotFound,
+			ErrCustomerNotActive:           http.StatusLocked,
+			RateLimitedError{Wait: 1}:      http.StatusTooManyRequests,
+			ErrPredictionVenuesUnavailable: http.StatusServiceUnavailable,
 		}
 		for cause, status := range cases {
 			var he *httperror.Error
@@ -2239,6 +2232,188 @@ func TestSolanaTradeSigner(t *testing.T) {
 		}
 	})
 	testdb.LedgerBalanced(t, f.d)
+}
+
+// venueSwitches stands in for vendoring's prediction venue switches, or for vendoring being unreachable when err is set.
+type venueSwitches struct {
+	mu  sync.Mutex
+	on  map[string]bool
+	err error
+}
+
+// switchedOn returns switches with the named prediction venues on for every business.
+func switchedOn(venues ...string) *venueSwitches {
+	s := &venueSwitches{on: map[string]bool{}}
+	for _, v := range venues {
+		s.on[v] = true
+	}
+	return s
+}
+
+// set switches a venue on or off and sets the error every read answers with.
+func (s *venueSwitches) set(venue string, on bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.on[venue], s.err = on, err
+}
+
+// Enabled answers from the switches, or fails when err is set.
+func (s *venueSwitches) Enabled(_ context.Context, _ int, venue string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.on[venue], s.err
+}
+
+// TestCoSignedPredictionVenues checks pinned co-signers, refused unpinned ones, and that only buys need the venue switched on.
+func TestCoSignedPredictionVenues(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	app := testdb.App(t, f.d.Admin)
+	f.enableProduct(app, "predictions", nil)
+	f.listVenueMarket(app, "jupiter_pm", "predictions", "PM-YES", "listed", nil, true, nil)
+	f.listVenueMarket(app, "world", "predictions", "WIN-YES", "listed", nil, true, nil)
+	authority, err := sol.NewRandomPrivateKey()
+	require.NoError(t, err)
+	testJupiterPM := sol.MustPublicKeyFromBase58("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp")
+	venues := SolanaVenues{
+		Programs:            map[string][]sol.PublicKey{"jupiter": {testJupiter}, "world": {testWorld}, "jupiter_pm": {testJupiterPM}},
+		MaxComputeUnitPrice: 1000,
+		CoSigners:           map[string][]sol.PublicKey{"world": {}, "jupiter_pm": {authority.PublicKey()}},
+	}
+	switches := switchedOn("world", "jupiter_pm")
+	rates := middleware.NewMemoryRateLimitStore(100, time.Minute)
+	limits := NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000}).WithPredictionVenues(switches)
+	signer := NewSolanaTradeSigner(f.d.App.DB, f.privy, limits, venues, nil)
+	c := f.solanaCustomer(app)
+	me := c.key.PublicKey()
+	n := byte(0)
+	coSignedTx := func(program sol.PublicKey, coSigners ...sol.PublicKey) *sol.Transaction {
+		t.Helper()
+		n++
+		metas := sol.AccountMetaSlice{sol.Meta(me).WRITE().SIGNER()}
+		for _, k := range coSigners {
+			metas = append(metas, sol.Meta(k).SIGNER())
+		}
+		tx, err := sol.NewTransaction([]sol.Instruction{sol.NewInstruction(program, metas, []byte{1, n})}, sol.Hash{9}, sol.TransactionPayer(me))
+		require.NoError(t, err)
+		tx.Signatures = make([]sol.Signature, tx.Message.Header.NumRequiredSignatures)
+		return tx
+	}
+	coSign := func(tx *sol.Transaction, slot int, key sol.PrivateKey) {
+		t.Helper()
+		msg, err := tx.Message.MarshalBinary()
+		require.NoError(t, err)
+		tx.Signatures[slot], err = key.Sign(msg)
+		require.NoError(t, err)
+	}
+	raw := func(tx *sol.Transaction) []byte {
+		t.Helper()
+		out, err := tx.MarshalBinary()
+		require.NoError(t, err)
+		return out
+	}
+	signWith := func(s *SolanaTradeSigner, venue, market, notional string, tx []byte, requestID string) (*sol.Transaction, error) {
+		got, err := s.Sign(ctx, SolanaSignRequest{
+			AppID: app.AppID, CustomerID: c.customer.ID, Account: me.String(), Transaction: tx, RequestID: requestID,
+			Order: SolanaOrder{Venue: venue, Market: market, NotionalUSDC: usdc(notional)},
+		})
+		if err != nil {
+			return nil, err
+		}
+		signed, err := sol.TransactionFromBytes(got.Transaction)
+		require.NoError(t, err)
+		require.Equal(t, signed.Signatures[0].String(), got.Signature)
+		return signed, nil
+	}
+	sign := func(venue, market string, tx []byte, requestID string) (*sol.Transaction, error) {
+		return signWith(signer, venue, market, "5", tx, requestID)
+	}
+	verified := func(tx *sol.Transaction, slot int) bool {
+		msg, err := tx.Message.MarshalBinary()
+		require.NoError(t, err)
+		return tx.Signatures[slot].Verify(tx.Message.AccountKeys[slot], msg)
+	}
+
+	t.Run("keeps Jupiter's co-signature on a jupiter_pm order, live and on replay, even when Privy drops it", func(t *testing.T) {
+		tx := coSignedTx(testJupiterPM, authority.PublicKey())
+		coSign(tx, 1, authority)
+		f.privy.mu.Lock()
+		f.privy.dropOthers = true
+		f.privy.mu.Unlock()
+		defer func() {
+			f.privy.mu.Lock()
+			f.privy.dropOthers = false
+			f.privy.mu.Unlock()
+		}()
+		signed, err := sign("jupiter_pm", "PM-YES", raw(tx), "pm-1")
+		require.NoError(t, err)
+		require.True(t, verified(signed, 0), "the customer signed its own slot")
+		require.Equal(t, tx.Signatures[1], signed.Signatures[1], "Jupiter's signature is kept")
+		again, err := sign("jupiter_pm", "PM-YES", raw(tx), "pm-1")
+		require.NoError(t, err)
+		require.Equal(t, signed.Signatures, again.Signatures)
+	})
+
+	t.Run("refuses World's Lander until it is pinned, then leaves its slot empty for the Lander to fill", func(t *testing.T) {
+		lander := solanaOwnerKey(t)
+		_, err := sign("world", "WIN-YES", raw(coSignedTx(testWorld, lander)), "w-unpinned")
+		require.ErrorIs(t, err, ErrSolanaTxRefused)
+		require.ErrorContains(t, err, "while no co-signer is pinned")
+		pinned := venues
+		pinned.CoSigners = map[string][]sol.PublicKey{"world": {lander}, "jupiter_pm": {authority.PublicKey()}}
+		landerSigner := NewSolanaTradeSigner(f.d.App.DB, f.privy, limits, pinned, nil)
+		signed, err := signWith(landerSigner, "world", "WIN-YES", "5", raw(coSignedTx(testWorld, lander)), "w-1")
+		require.NoError(t, err)
+		require.True(t, verified(signed, 0))
+		require.Len(t, signed.Signatures, 2)
+		require.True(t, signed.Signatures[1].IsZero(), "the Lander's slot stays empty")
+	})
+
+	t.Run("refuses a signer the venue does not add, a filled customer slot and a co-signature that does not verify", func(t *testing.T) {
+		stranger, err := sol.NewRandomPrivateKey()
+		require.NoError(t, err)
+		ownFilled := coSignedTx(testJupiterPM, authority.PublicKey())
+		coSign(ownFilled, 0, c.key)
+		forged := coSignedTx(testJupiterPM, authority.PublicKey())
+		coSign(forged, 1, stranger)
+		cases := map[string]struct {
+			venue, market string
+			tx            *sol.Transaction
+			says          string
+		}{
+			"unpinned co-signer":       {"jupiter_pm", "PM-YES", coSignedTx(testJupiterPM, stranger.PublicKey()), "is not one of jupiter_pm's co-signers"},
+			"unpinned World co-signer": {"world", "WIN-YES", coSignedTx(testWorld, solanaOwnerKey(t)), "only signer of a world transaction"},
+			"co-signer on a swap":      {"jupiter", "SOL", coSignedTx(testJupiter, authority.PublicKey()), "only signer"},
+			"customer slot filled":     {"jupiter_pm", "PM-YES", ownFilled, "must come empty"},
+			"forged co-signature":      {"jupiter_pm", "PM-YES", forged, "does not verify"},
+		}
+		for name, tc := range cases {
+			_, err := sign(tc.venue, tc.market, raw(tc.tx), "bad-"+name)
+			require.ErrorIs(t, err, ErrSolanaTxRefused, name)
+			require.ErrorContains(t, err, tc.says, name)
+		}
+	})
+
+	t.Run("signs buys only while vendoring has the venue on and fails closed, while sells always go through", func(t *testing.T) {
+		order := func(s *SolanaTradeSigner, notional, id string) error {
+			tx := coSignedTx(testJupiterPM, authority.PublicKey())
+			coSign(tx, 1, authority)
+			_, err := signWith(s, "jupiter_pm", "PM-YES", notional, raw(tx), id)
+			return err
+		}
+		switches.set("jupiter_pm", false, nil)
+		require.ErrorIs(t, order(signer, "5", "buy-off"), ErrTradeRefused, "a buy on a venue switched off")
+		require.NoError(t, order(signer, "0", "sell-off"), "a sell on a venue switched off")
+		switches.set("jupiter_pm", true, errors.New("vendoring is down"))
+		require.ErrorIs(t, order(signer, "5", "buy-down"), ErrPredictionVenuesUnavailable, "a buy fails closed")
+		require.NoError(t, order(signer, "0", "sell-down"), "a sell never reads the switches")
+		switches.set("jupiter_pm", true, nil)
+		require.NoError(t, order(signer, "5", "buy-on"))
+
+		unwired := NewSolanaTradeSigner(f.d.App.DB, f.privy, NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000}), venues, nil)
+		require.ErrorIs(t, order(unwired, "5", "buy-unwired"), ErrPredictionVenuesUnavailable, "no vendoring configured")
+		require.NoError(t, order(unwired, "0", "sell-unwired"), "a sell needs no vendoring")
+	})
 }
 
 // solanaOwnerKey returns a fresh Solana public key.
@@ -2260,7 +2435,7 @@ func TestTradeCaps(t *testing.T) {
 	f.listMarket(app, "BTC", "listed", nil, true, nil)
 	f.listVenueMarket(app, "world", "predictions", "WIN-YES", "listed", nil, true, nil)
 	rates := middleware.NewMemoryRateLimitStore(100, time.Minute)
-	limits := NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000, MaxDailyTurnoverUSDC: decimal.NewFromInt(150_000)})
+	limits := NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000, MaxDailyTurnoverUSDC: decimal.NewFromInt(150_000)}).WithPredictionVenues(switchedOn("world"))
 	signer := NewTradeSigner(f.d.App.DB, f.privy, hl, limits, nil)
 	customer := testdb.Customer(t, f.d.Admin, app)
 	key, _ := crypto.GenerateKey()
@@ -2359,7 +2534,7 @@ func TestTurnoverCapUnderLoad(t *testing.T) {
 	require.NoError(t, SetAppTradingLimits(ctx, f.d.App.DB, app.AppID, f.staff.ID, AppTradingLimits{MaxOrderUSDC: &orderCap, MaxDailyTurnoverUSDC: &dailyCap}, "load"))
 	newLimits := func(wait time.Duration) *TradeLimits {
 		rates := middleware.NewMemoryRateLimitStore(100, time.Minute)
-		return NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000, TurnoverWait: wait})
+		return NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000, TurnoverWait: wait}).WithPredictionVenues(switchedOn("world"))
 	}
 	limits := newLimits(30 * time.Second)
 	f.privy.mu.Lock()
@@ -2500,7 +2675,7 @@ func TestPhoenixSolanaSigning(t *testing.T) {
 	onboarder := solanaOwnerKey(t)
 	venues := SolanaVenues{Programs: map[string][]sol.PublicKey{"jupiter": {testJupiter}, "phoenix": {testPhoenix, solana.EmberProgram}, "world": {testWorld}}, MaxComputeUnitPrice: 1000, Onboarder: onboarder}
 	rates := middleware.NewMemoryRateLimitStore(100, time.Minute)
-	limits := NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000})
+	limits := NewTradeLimits(f.d.App.DB, newMarkets(), rates, TradeLimitsConfig{SignRPS: 1000, SignBurst: 1000}).WithPredictionVenues(switchedOn("world", "jupiter_pm"))
 	signer := NewSolanaTradeSigner(f.d.App.DB, f.privy, limits, venues, nil)
 	c := f.solanaCustomer(app)
 	me := c.key.PublicKey()

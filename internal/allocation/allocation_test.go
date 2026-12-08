@@ -1,8 +1,6 @@
-// Runs allocations end to end against a real database as uf_app with a fake Hyperliquid and a fake Solana chain:
-// completion with the activation fee once, 402 when short, no overdraw under 50 parallel requests, an unknown outcome
-// sends once, a refusal refunds, a busy signer retries while a paused app never resends, five replicas post once, the
-// HyperCore reader matches our own sends, Solana fundings and returns pass the real till and customer checks, and
-// every Solana venue books against the customer's one Solana wallet holding.
+// Runs allocations end to end as uf_app with fake Hyperliquid and Solana: the activation fee once, 402 when short, no
+// overdraw under 50 parallel requests, unknown outcomes send once, refusals refund, a paused app never resends, five
+// replicas post once, and every Solana venue books against the customer's one Solana wallet holding.
 
 package allocation_test
 

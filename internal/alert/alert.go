@@ -1,7 +1,6 @@
-// The staff alerter. Each alert becomes one error-level log line and, when a staff address is set, one email
-// built from the EmailName spec this package adds to the kit's catalogue. The email key comes from the alert so a
-// repeated alert inside Resend's 24-hour window is not sent twice; send failures are logged, never returned.
-
+// Package alert is the staff alerter. Each alert becomes one error-level log line and, when a staff address is set, one
+// email built from the EmailName spec this package adds to the kit's catalogue. The email key comes from the alert so a
+// repeat inside Resend's 24-hour window is not sent twice; send failures are logged, never returned.
 package alert
 
 import (

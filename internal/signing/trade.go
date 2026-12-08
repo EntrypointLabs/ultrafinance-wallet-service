@@ -1,9 +1,7 @@
-// Signs a customer's Hyperliquid trading actions with their own Privy wallet, for the routing service: the app's
-// signing rate is taken, the action must be a trade within the business's rules (tradelimits.go), the business not
-// paused, the customer, wallet and account live with no open reconciliation mismatch. Privy sees only a hash of the
-// action, so these checks are the only barrier. An order must carry exactly the customer's builder and fee (builderfee.go). One intent per customer and nonce, under its advisory lock, replays
-// the stored signature on a retry and refuses the nonce for a different action; the signature is checked. An opening
-// order's daily turnover check, signature and record run under the customer's turnover lock (tradelimits.go).
+// Signs a customer's Hyperliquid trading actions with their own Privy wallet for the routing service, after the app's
+// signing rate, the business's rules (tradelimits.go), the builder fee (builderfee.go) and a live, unpaused, unmismatched
+// customer and account. Privy sees only a hash, so these checks are the only barrier. One intent per customer and nonce
+// replays the stored signature and refuses the nonce for a different action.
 
 package signing
 

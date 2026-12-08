@@ -1,8 +1,6 @@
-// Tests for fee holds against a real Postgres 18: a hold comes out of the treasury once, a fee inside the hold is
-// paid from it and the rest goes back once the movement is closed, a fee above the hold takes the rest from the
-// treasury, a fee nobody can cover is charged in part and recorded and reported once, replicas racing on every
-// step post once, and a release round pages past holds still in flight. The estimator prices gas and Circle fees
-// with the margin. Every unit nets to zero after.
+// Tests fee holds on Postgres 18: a hold leaves the treasury once, a fee inside it is paid from it and the rest returned
+// when the movement closes, a larger fee takes the rest from the treasury, an uncoverable fee is part-charged and
+// reported once, racing replicas post once, and the estimator applies its margin. Every unit nets to zero after.
 
 package fees
 

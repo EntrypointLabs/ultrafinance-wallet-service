@@ -1,9 +1,7 @@
-// Test helpers for a real Postgres 18. New reads POSTGRES_TEST_DSN (skipping the test when it is not set), creates
-// a database with a random name, applies the vendoring service's migrations and then the wallet service's (Vendoring
-// stops after the first), and drops the database when the test ends. It hands back four connections: the superuser one for fixtures, and
-// login roles in uf_app, uf_platform and uf_reconciler for the code under test. Fixture helpers insert one
-// valid row each; FundTreasury credits a business through a completed fiat transfer, the way real money arrives.
-
+// Package testdb has test helpers for a real Postgres 18. New reads POSTGRES_TEST_DSN (skipping without it), creates a
+// random database, applies the vendoring then the wallet migrations, and drops it afterwards; it returns a superuser
+// connection for fixtures and uf_app, uf_platform and uf_reconciler logins. FundTreasury credits a business through a
+// fiat transfer.
 package testdb
 
 import (

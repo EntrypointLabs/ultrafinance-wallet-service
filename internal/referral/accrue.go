@@ -270,7 +270,7 @@ func (a *Accruer) record(ctx context.Context, cur Settings, grants []grant) (int
 			if err != nil {
 				return err
 			}
-			res, err := tx.NewInsert().Model(&row).
+			res, err := tx.NewInsert().Model(&row).Value("hold_until", "now() + make_interval(days => ?)", cur.HoldDays).
 				On("conflict (app_id, referral_id, recipient_customer_id, trigger, source_ref) do nothing").Exec(ctx)
 			if err != nil {
 				return store.Wrap(err)
@@ -289,7 +289,7 @@ func (a *Accruer) capped(ctx context.Context, tx bun.Tx, cur Settings, g grant) 
 	row := Reward{
 		AppID: cur.AppID, ReferralID: g.link.ID, RecipientCustomerID: g.to.customerID, RecipientRole: g.to.role,
 		Trigger: g.trigger, SourceRef: g.sourceRef, Amount: g.amount, SettingsVersion: g.link.SettingsVersion,
-		Status: StatusPending, HoldUntil: time.Now().Add(time.Duration(cur.HoldDays) * 24 * time.Hour),
+		Status: StatusPending,
 	}
 	left := g.amount
 	if cur.AppMonthlyCapUSD != nil {

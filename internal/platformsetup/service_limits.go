@@ -1,8 +1,6 @@
-// Spending limits and float rules. A spending limit is stored as proposed and returned with the reserve
-// transaction that adds it on chain: a Safe Allowance Module setup for the Safe signers, or a Squads config
-// transaction and proposal for the Squads members. Sync reads the chain and makes the limit active only when
-// the chain holds exactly the stored amount and period for that till; an active limit that differs gets a drift
-// stamp. Float rules are upserts on till and asset.
+// Spending limits and float rules. A limit is stored as proposed and returned with the reserve transaction that adds
+// it (a Safe Allowance Module setup, or a Squads config transaction and proposal). Sync makes it active only when the
+// chain holds exactly the stored amount and period, and stamps drift otherwise. Float rules upsert on till and asset.
 
 package platformsetup
 

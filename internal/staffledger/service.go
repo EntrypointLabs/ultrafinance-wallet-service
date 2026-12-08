@@ -1,9 +1,7 @@
-// Staff ledger operations on a uf_platform connection. Each posting builds its idempotency key from what it
-// acts on, takes the same advisory lock ledger_post takes on that key so concurrent replicas queue, records an
-// audit_event the first time only, and calls ledger_post last in the same transaction. A claim and a return of
-// one unattributed transfer share the transfer's lock, so only one of them can ever happen.
-// Reconciliation results are stamped as resolved on a uf_reconciler connection, the only role allowed to.
-
+// Package staffledger runs staff ledger operations on a uf_platform connection. Each posting keys itself on what it
+// acts on, takes ledger_post's advisory lock on that key, audits the first time only and posts last. A claim and a
+// return of one unattributed transfer share its lock, so only one happens. Results are stamped resolved on
+// uf_reconciler, the only role allowed to.
 package staffledger
 
 import (

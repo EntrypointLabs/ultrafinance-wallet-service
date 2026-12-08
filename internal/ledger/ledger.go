@@ -1,8 +1,7 @@
-// The only writer to the ledger. EnsureAccount creates an account lazily with insert ... on conflict do nothing
-// on the identity index and reads it back; Post turns a typed request into the JSON ledger_post() takes and
-// calls it, mapping the function's refusals to typed errors; Balance, Entries and Transactions read what was
-// posted; Key builds idempotency keys from the source event; SumToZero checks that every unit nets to zero.
-
+// Package ledger is the only writer to the ledger. EnsureAccount creates an account lazily on the identity index; Post
+// turns a typed request into the JSON ledger_post() takes and maps its refusals to typed errors; Balance, Entries and
+// Transactions read what was posted; Key builds idempotency keys from the source event; SumToZero checks every unit
+// nets to zero.
 package ledger
 
 import (

@@ -1,8 +1,7 @@
-// The one path from a movement leg to a Privy signature. Prepare runs the gate inside a transaction, reserves the
-// EVM or HyperCore nonce on the leg, marks it signing and writes the provider_call intent, then commits; only then
-// do SignEVM, SignSolana and SignTypedData call Privy, re-running the gate first and checking what Privy returns
-// (sender, unchanged transaction or message). MarkBroadcast, MarkFailed and NewAttempt move the leg on afterwards.
-
+// Package signing is the one path from a movement leg to a Privy signature. Prepare runs the gate in a transaction,
+// reserves the nonce, marks the leg signing and writes the intent, then commits; only then do SignEVM, SignSolana and
+// SignTypedData call Privy, re-running the gate and checking what comes back. MarkBroadcast, MarkFailed and NewAttempt
+// move the leg on.
 package signing
 
 import (

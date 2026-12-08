@@ -1,8 +1,7 @@
-// Every reserve transaction we hand to the signers holds a slot, a Safe nonce or a Squads index, picked under a
-// per-reserve advisory lock: a waiting change keeps its slot, anything new goes after the chain's next slot and every
-// open one, so two waiting transactions never share one. Abandon keeps the slot: a Safe one gets a zero-value self-call
-// at the same nonce, a Squads one is rejected, cancelled or replaced by a do-nothing transaction at its index, and the
-// worker releases a payout only once the slot is used.
+// Every reserve transaction for the signers holds a slot (Safe nonce or Squads index), picked under a per-reserve lock
+// after the chain's next slot and every open one, so two never share. Abandon keeps the slot: a Safe gets a zero-value
+// self-call at that nonce, Squads a reject, cancel or do-nothing transaction, and the payout is released only once the
+// slot is used.
 
 package reserve
 

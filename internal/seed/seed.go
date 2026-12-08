@@ -1,7 +1,6 @@
-// The chain and asset rows for mainnet and testnet, and Apply, which inserts the chosen network's rows when they
-// are missing and returns the asset ids. Run by the migrate command after the SQL migrations, and by the test
+// Package seed holds the chain and asset rows for mainnet and testnet, and Apply, which inserts the chosen network's
+// missing rows and returns the asset ids. The migrate command runs it after the SQL migrations, and so does the test
 // database helper, so tests and deployments use the same rows.
-
 package seed
 
 import (

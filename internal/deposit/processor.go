@@ -1,8 +1,7 @@
-// Credits USDC that lands at a business deposit address and records everything else that arrives as
-// unattributed. Runs inside the chain reader's confirming transaction. A transfer is handled once: the first
-// caller moves its attribution off pending and any other replica finds nothing left to do. The ledger post is
-// always the last statement, after the attribution update, the outbox message and the sweep request.
-
+// Package deposit credits USDC that lands at a business deposit address and records everything else as unattributed,
+// inside the chain reader's confirming transaction. A transfer is handled once: the first caller moves it off pending
+// and other replicas find nothing left to do. The ledger post is always last, after the attribution update, the outbox
+// message and the sweep request.
 package deposit
 
 import (

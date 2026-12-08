@@ -1,9 +1,7 @@
-// Checks that the settings refuse plain http provider addresses, a half-given Privy authorization key, an
-// unknown network, short secrets, negative start blocks, an unsupported price source, a half-filled anchor bucket or
-// a plain http one, bad trading defaults, mainnet without a bucket, Redis or wallet policies, mainnet pointed at a
-// testnet or sandbox host, the customer SOL float
-// default, that the migrate load needs only the database settings and the migrate login, and that staff tokens default
-// to EdDSA and ES256 with RS256 only when listed for the staff issuer.
+// Checks the settings refuse bad values: plain http provider addresses, a half-given Privy key, unknown networks, short
+// secrets, negative start blocks, unsupported price sources, bad anchor buckets or trading defaults, and mainnet without
+// a bucket, Redis or wallet policies or pointed at testnet hosts. Also that migrate needs only database settings and
+// staff tokens default to EdDSA and ES256, with RS256 only when listed.
 
 package config
 
@@ -98,6 +96,52 @@ func TestTradingDefaults(t *testing.T) {
 	good.PhoenixOnboarder = "Stake11111111111111111111111111111111111111"
 	require.NoError(t, good.Validate())
 	require.Equal(t, good.PhoenixOnboarder, good.Onboarder().String())
+
+	programs, err := tr.SolanaPrograms()
+	require.NoError(t, err)
+	require.Equal(t, "3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp", programs["jupiter_pm"][0].String())
+	coSigners, err := tr.SolanaCoSigners()
+	require.NoError(t, err)
+	require.Equal(t, "AJooF3xRkSx1PUC5Y9dNZHy9LMHcx5xKhPxj4iW4jepf", coSigners["jupiter_pm"][0].String(), "Jupiter's authority is pinned by default")
+	require.Contains(t, coSigners, "world", "World takes its Lander's signature")
+	require.Empty(t, coSigners["world"], "no Lander key is pinned by default, so World refuses every co-signer")
+	require.NotContains(t, coSigners, "jupiter", "a swap carries no co-signer")
+	for _, change := range []func(*Trading){
+		func(t *Trading) { t.JupiterPMPrograms = nil },
+		func(t *Trading) { t.WorldCoSigners = []string{"not-a-key"} },
+	} {
+		bad := tr
+		change(&bad)
+		require.Error(t, bad.Validate(), "%+v", bad)
+	}
+}
+
+// TestVendoringSettings checks the vendoring address, cache, timeout and issuer settings, and the signing key pairing.
+func TestVendoringSettings(t *testing.T) {
+	var v Vendoring
+	require.NoError(t, env.Parse(&v))
+	require.NoError(t, v.Validate())
+	require.False(t, v.Enabled(), "off by default, so prediction buys are refused")
+	require.Equal(t, "ultrafinance-vendoring-service", v.Issuer)
+	for _, raw := range []string{"https://vendoring.internal", "http://localhost:8081", "http://127.0.0.1:8081"} {
+		good := v
+		good.URL = raw
+		require.NoError(t, good.Validate(), raw)
+	}
+	for _, change := range []func(*Vendoring){
+		func(v *Vendoring) { v.URL = "http://vendoring.internal" },
+		func(v *Vendoring) { v.URL = "https://user:pw@vendoring.internal" },
+		func(v *Vendoring) { v.URL = "https://vendoring.internal?x=1" },
+		func(v *Vendoring) { v.Audience = "" },
+		func(v *Vendoring) { v.Issuer = "" },
+		func(v *Vendoring) { v.CacheTTL = 2 * time.Minute },
+		func(v *Vendoring) { v.Timeout = 0 },
+	} {
+		bad := v
+		change(&bad)
+		require.Error(t, bad.Validate(), "%+v", bad)
+	}
+	require.ErrorContains(t, (&Auth{Audience: "wallet", SigningKey: "k"}).Validate(), "AUTH_SIGNING_KEY_ID")
 }
 
 // TestMainnetNeedsRedis checks mainnet refuses to start without Redis for shared rate limits and testnet does not.

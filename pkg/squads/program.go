@@ -1,7 +1,6 @@
-// Squads v4 program id, member permissions, spending limit periods and the addresses derived from the multisig.
-// Seeds match the official SDK: "multisig" then the account's own parts, with indexes as little-endian bytes.
-// DeriveCreateKey and SpendingLimitKey make the keys that fix the multisig and spending limit addresses.
-
+// Package squads builds Squads v4 multisig instructions; this file has the program id, member permissions, spending
+// limit periods and derived addresses, seeded as the official SDK does. DeriveCreateKey and SpendingLimitKey make the
+// keys that fix the multisig and spending limit addresses.
 package squads
 
 import (

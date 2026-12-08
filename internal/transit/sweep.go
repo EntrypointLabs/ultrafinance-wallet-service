@@ -1,8 +1,6 @@
-// Turns a credited business deposit into a deposit_sweep movement from the deposit address to the reserve on the
-// same chain; DepositSweeps does the same for the deposit processor, inside its crediting transaction. The first
-// attempt's key is built from the on-chain transfer id and each later attempt adds its number, so asking twice
-// returns the same movement and a new attempt is only written once the latest one failed; RetryFailed does that
-// for failed deposit sweeps after a doubling wait. The Executor carries a sweep out and posts it when it confirms.
+// Turns a credited business deposit into a deposit_sweep movement to the reserve on the same chain (DepositSweeps does
+// it inside the crediting transaction). Keys come from the transfer id plus the attempt number, so a repeat returns the
+// same movement and a new attempt is written only after the latest failed; RetryFailed does that after a doubling wait.
 
 package transit
 

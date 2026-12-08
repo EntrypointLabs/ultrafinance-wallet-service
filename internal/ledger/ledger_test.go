@@ -1,8 +1,6 @@
-// Checks the ledger against a real database as the uf_app role: a funded treasury allocates to a customer and
-// back, a retry with the same key posts nothing new, the same key with a different request and an overdraft are
-// refused, staff-only kinds are refused to the app, direct writes to ledger tables are refused, parallel
-// allocations never overdraw, Phoenix collateral moves from and to the customer's one Solana wallet holding, and
-// every unit still nets to zero at the end.
+// Checks the ledger as the uf_app role on a real database: allocate and return, retries post nothing new, a reused key
+// or an overdraft is refused, staff-only kinds and direct table writes are refused, parallel allocations never
+// overdraw, Phoenix collateral moves through the customer's Solana wallet holding, and every unit nets to zero.
 
 package ledger_test
 

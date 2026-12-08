@@ -1,7 +1,6 @@
-// Movement kinds, statuses and routes, the API view of a movement and its legs, and the reads behind
-// GET /v1/movements: a keyset page of an app's movements, newest first, and one movement with every leg
-// attempt in order.
-
+// Package movement holds movement kinds, statuses and routes, the API view of a movement and its legs, and the reads
+// behind GET /v1/movements: a keyset page of an app's movements, newest first, and one movement with every leg attempt
+// in order.
 package movement
 
 import (

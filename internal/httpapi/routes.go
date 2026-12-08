@@ -1,10 +1,7 @@
-// Builds one router per kind of caller and hands them to each domain package. Every request first has its address,
-// user agent and device id saved for the audit trail. Every group starts with a rate limit by address, the lockout of
-// callers that keep failing to sign in, a timeout and a body size limit, then its sign-in guard and a rate limit per
-// signed-in caller; sensitive routes add Deps.Strict. Limits and lockouts are shared by every replica through the
-// shield's store: the business Redis, with Postgres answering while Redis is down. Also serves the health, ready and
-// live probes and the API reference pages.
-
+// Package httpapi builds one router per kind of caller and hands them to each domain package. Every request has its
+// client saved for the audit trail; every group applies an address rate limit, lockout, a timeout and a body limit,
+// then its guard and a per-caller rate limit, shared by every replica. It also serves the probes, the API reference and
+// its public keys.
 package httpapi
 
 import (
@@ -41,7 +38,7 @@ const (
 	ScopeSolanaSign      = "solana:sign"
 )
 
-// Deps holds what every part of the service needs: the database, logging, settings and error mapping.
+// Deps holds what every part of the service needs: the database, logging, settings, error mapping and its public keys.
 type Deps struct {
 	DB       *postgres.DB
 	Log      *zap.Logger
@@ -50,6 +47,7 @@ type Deps struct {
 	Draining *atomic.Bool
 	Rates    middleware.RateLimitStore
 	Shield   *abuse.Shield
+	JWKS     http.Handler
 }
 
 // Fail logs the error and sends the matching error reply.
@@ -129,6 +127,9 @@ func Register(r gin.IRouter, d Deps, g Guards, spec string, modules ...Module) {
 	r.GET(HealthPath, limit, health(d))
 	r.GET(ReadyPath, limit, health(d))
 	r.GET(LivePath, live)
+	if d.JWKS != nil {
+		r.GET(auth.JWKSPath, limit, gin.WrapH(d.JWKS))
+	}
 	apidocs.Register(r, DocsTitle, spec, limit)
 	common := gin.HandlersChain{limit, d.Shield.Lockout(), Timeout(d.Cfg.Server.RequestTimeout), BodyLimit(d.Cfg.Server.MaxBodyBytes)}
 	routes := Routes{

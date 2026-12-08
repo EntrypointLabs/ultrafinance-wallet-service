@@ -1,8 +1,7 @@
-// Reads HyperCore through pkg/hyperliquid's ledger updates. A "block" is a millisecond timestamp whose hash is made
-// from that number, so it never reorganises. A send with a nonce is named hl:<sender>:<nonce>, the reference our
-// movement legs store; one without is named by its hash. USDC sends (internalTransfer, send, spotTransfer of USDC)
-// become transfers in base units of the HyperCore USDC asset, rounded toward zero; other tokens and sends that
-// round to zero are ignored. Addresses are lower case.
+// Reads HyperCore through pkg/hyperliquid's ledger updates. A "block" is a millisecond timestamp, so it never
+// reorganises. A send with a nonce is named hl:<sender>:<nonce>, the reference our legs store, otherwise by its hash.
+// USDC sends become transfers in base units, rounded toward zero; other tokens and sends that round to zero are ignored.
+// Addresses are lower case.
 
 package chainreader
 

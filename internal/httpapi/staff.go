@@ -1,9 +1,7 @@
-// Staff roles for admin routes. The staff token only says who is calling: its sub is matched to the stored
-// platform_user row's sign-in subject (a Stytch member id, or the row id for the local dev issuer), never to an email.
-// What they may do comes from that row, read fresh on every request, so disabling a person or changing their role
-// takes effect at once.
-// RequireStaff refuses anyone who is not an active staff member with one of the listed roles and saves the row on
-// the request for handlers to read back with StaffFrom.
+// Staff roles for admin routes. The token only says who is calling: its sub is matched to platform_user's sign-in
+// subject (a Stytch member id, or the row id locally), never an email. Permissions come from that row, read fresh per
+// request so changes take effect at once. RequireStaff refuses anyone not active with a listed role and saves the row
+// for StaffFrom.
 
 package httpapi
 

@@ -1,8 +1,7 @@
-// The two Phoenix exceptions to the Solana venue rules in customersolana.go. A withdrawal (collateral kind withdraw) may
-// approve the Ember state to take exactly its amount from the customer's own canonical-token account, which its Ember
-// withdraw converts, for that amount, into the customer's own USDC account; and a registration may carry one more
-// required signer, Phoenix's onboarder (PHOENIX_ONBOARDER), when it only registers the customer's own trader account
-// and has the onboarder grant it capabilities. Program ids, tags and seeds are pkg/solana's copies of rise-public's.
+// The venue rules beyond programs: the pinned co-signers World and Jupiter prediction orders may carry, and Phoenix's
+// exceptions: a withdrawal may approve the Ember state to take exactly its amount from the customer's canonical-token
+// account, and a registration of the customer's own trader account may carry Phoenix's onboarder (PHOENIX_ONBOARDER)
+// as one more signer. Program ids, tags and seeds are pkg/solana's copies of rise-public's.
 
 package signing
 
@@ -10,6 +9,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"slices"
 
 	sol "github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/token"
@@ -43,6 +43,7 @@ type venueRules struct {
 	venue      string
 	onboarder  sol.PublicKey
 	collateral *SolanaCollateral
+	coSigners  []sol.PublicKey
 }
 
 // emberApproval is the one SPL approval a Phoenix withdrawal may give: amount from source to the Ember state, owned by the customer.
@@ -56,6 +57,23 @@ type emberApproval struct {
 func (r venueRules) coSigned(msg *sol.Message) bool {
 	return r.venue == venuePhoenix && !r.onboarder.IsZero() && msg.Header.NumRequiredSignatures == 2 &&
 		len(msg.AccountKeys) > 1 && msg.AccountKeys[1].Equals(r.onboarder)
+}
+
+// checkCoSigners refuses a signer besides the customer unless it is one of the venue's pinned co-signers.
+func (r venueRules) checkCoSigners(msg *sol.Message) error {
+	others := msg.AccountKeys[1:msg.Header.NumRequiredSignatures]
+	switch {
+	case len(others) == 0:
+		return nil
+	case len(r.coSigners) == 0:
+		return fmt.Errorf("%w: the customer's account must be the only signer of a %s transaction while no co-signer is pinned, it needs %d", ErrSolanaTxRefused, r.venue, len(others)+1)
+	}
+	for _, key := range others {
+		if !slices.ContainsFunc(r.coSigners, key.Equals) {
+			return fmt.Errorf("%w: %s is not one of %s's co-signers", ErrSolanaTxRefused, key, r.venue)
+		}
+	}
+	return nil
 }
 
 // withdrawApproval returns the approval a Phoenix withdrawal may carry, derived from its own Ember withdraw instruction,

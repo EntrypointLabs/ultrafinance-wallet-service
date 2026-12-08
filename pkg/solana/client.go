@@ -1,7 +1,6 @@
-// The Solana RPC client: slots, block hashes, signatures for an address, token balances, sending and confirming.
-// It wraps the solana-go RPC client and asks for the confirmed level by default. Confirm polls the signature
-// status and, once the block hash has expired, checks one last time before returning ErrBlockhashExpired.
-
+// Package solana is the Solana RPC client: slots, block hashes, signatures for an address, token balances, sending and
+// confirming, at the confirmed level by default. Confirm polls the signature status and, once the block hash has
+// expired, checks one last time before returning ErrBlockhashExpired.
 package solana
 
 import (

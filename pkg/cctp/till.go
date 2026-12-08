@@ -1,6 +1,5 @@
-// Works out what a CCTP burn to one of our own tills must carry, so the Privy policy that pins EVM burns and the code
-// check that guards Solana burns agree on one answer.
-
+// Package cctp works out CCTP burns and messages; this file finds what a burn to one of our own tills must carry, so
+// the Privy policy that pins EVM burns and the code check that guards Solana burns agree on one answer.
 package cctp
 
 import (

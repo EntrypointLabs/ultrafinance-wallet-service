@@ -1,8 +1,7 @@
-// The code checks Solana transactions pass before Privy signs them. A till's every instruction must be one we build:
-// each CCTP burn is pinned to one of our live tills, every USDC transfer pays the movement's destination's USDC
-// account, so a customer funding pays only that customer's USDC account and
-// tops up their SOL to at most the float, and what leaves is counted against the till's caps under its cap lock. A
-// customer's wallet signs only one USDC transferChecked back to the till its movement names, never more than it holds.
+// The code checks Solana transactions pass before Privy signs them. Every till instruction must be one we build: CCTP
+// burns pinned to our live tills, USDC transfers only to the movement's destination (a customer funding tops their SOL
+// to at most the float), counted against the till's caps under its lock. A customer's wallet signs only one USDC
+// transferChecked back to the till its movement names.
 
 package signing
 

@@ -1,8 +1,7 @@
-// The worker that carries out hypercore_action movements. One pass opens a leg attempt under a row lock (nonce,
-// gate, intent, and the hl:<sender>:<nonce> reference the chain reader matches) and commits; every send, resends
-// included, passes the gate again; the outcome and the Completer's ledger post share one transaction. A rerun
-// reuses the stored nonce and checks ledger updates first. A movement whose pass fails waits in work_backoff, so a
-// stuck movement never blocks the ones behind it.
+// The worker that carries out hypercore_action movements. A pass opens a leg attempt under a row lock (nonce, gate,
+// intent, hl:<sender>:<nonce> reference) and commits; every send, resends included, passes the gate again; the outcome
+// and the Completer's posts share one transaction. A rerun reuses the nonce and checks ledger updates first. A failing
+// movement waits in work_backoff.
 
 package movement
 

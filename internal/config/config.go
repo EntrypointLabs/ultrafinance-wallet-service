@@ -1,9 +1,7 @@
-// Reads the wallet service's settings from environment variables into one struct per section, using the env tags
-// on each field for the variable name and default. After parsing, every section that has a Validate method checks
-// itself, and the first section with problems stops startup. LoadDatabase reads only the server and database
-// sections for migrations. Secrets such as the Privy app secret are read here and never logged or stored. The
-// business Redis is read from REDIS_BUSINESS_*, with the old REDIS_* names still accepted and warned about.
-
+// Package config reads the wallet service's settings from environment variables into one struct per section; every
+// section with a Validate method checks itself and the first failure stops startup. LoadDatabase reads only what
+// migrations need. Secrets are never logged or stored. The business Redis is read from REDIS_BUSINESS_*, with the old
+// REDIS_* names accepted with a warning.
 package config
 
 import (
@@ -91,7 +89,7 @@ type Migrate struct {
 	Password string `env:"MIGRATE_POSTGRES_PASSWORD"`
 }
 
-// Auth holds which token issuers the service accepts for platform staff and for other backend services.
+// Auth holds which token issuers the service accepts for staff and other services, and the key it signs its own service tokens with.
 type Auth struct {
 	Audience        string            `env:"AUTH_AUDIENCE" envDefault:"ultrafinance-wallet-service"`
 	StaffIssuer     string            `env:"AUTH_STAFF_ISSUER,required,notEmpty"`
@@ -100,6 +98,8 @@ type Auth struct {
 	StaffAudience   string            `env:"AUTH_STAFF_AUDIENCE"`
 	ServiceIssuers  map[string]string `env:"AUTH_SERVICE_ISSUERS" envSeparator:"," envKeyValSeparator:"="`
 	ClockSkew       time.Duration     `env:"AUTH_CLOCK_SKEW" envDefault:"30s"`
+	SigningKey      string            `env:"AUTH_SIGNING_KEY"`
+	SigningKeyID    string            `env:"AUTH_SIGNING_KEY_ID"`
 }
 
 // Privy holds the Privy app credentials and the authorization key the server signs wallet requests with.
@@ -224,6 +224,7 @@ type Config struct {
 	Anchor      Anchor
 	Redis       Redis
 	Trading     Trading
+	Vendoring   Vendoring
 	Abuse       abuse.Settings
 }
 
@@ -266,9 +267,10 @@ func (r Redis) Enabled() bool {
 
 // Trading holds the trade-signing defaults: price band in basis points, per-business rate and burst, how long venue
 // prices are reused, the most USDC one order on any venue may move and a customer's orders may move in 24 hours; the
-// programs each Solana venue may call (the routing service's defaults) and the highest compute unit price; Phoenix's
-// API, which Phoenix trades and collateral moves are settled from, and its onboarder, the one extra signer a Phoenix
-// registration may carry (unset: none); and the builder fee: the rate up to which customer wallets approve our
+// programs each Solana venue may call (the routing service's defaults), the co-signers World and Jupiter prediction
+// markets add to their own orders, and the highest compute unit price; Phoenix's API, which Phoenix trades and
+// collateral moves are settled from, and its onboarder, the one extra signer a Phoenix registration may carry (unset:
+// none); and the builder fee: the rate up to which customer wallets approve our
 // builder, in tenths of a basis point, how often approvals and claims run, and the least unclaimed USDC worth claiming.
 type Trading struct {
 	PriceBandBps         int           `env:"TRADE_PRICE_BAND_BPS" envDefault:"500"`
@@ -280,6 +282,9 @@ type Trading struct {
 	JupiterPrograms      []string      `env:"SOLANA_VENUE_PROGRAMS_JUPITER" envSeparator:"," envDefault:"JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"`
 	PhoenixPrograms      []string      `env:"SOLANA_VENUE_PROGRAMS_PHOENIX" envSeparator:"," envDefault:"EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih,EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy"`
 	WorldPrograms        []string      `env:"SOLANA_VENUE_PROGRAMS_WORLD" envSeparator:"," envDefault:"DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH,prediCtPZCttYMvm2W3PtxmMxLmT1dtN7riU6Cxh6tM"`
+	JupiterPMPrograms    []string      `env:"SOLANA_VENUE_PROGRAMS_JUPITER_PM" envSeparator:"," envDefault:"3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp"`
+	WorldCoSigners       []string      `env:"SOLANA_VENUE_COSIGNERS_WORLD" envSeparator:","`
+	JupiterPMCoSigners   []string      `env:"SOLANA_VENUE_COSIGNERS_JUPITER_PM" envSeparator:"," envDefault:"AJooF3xRkSx1PUC5Y9dNZHy9LMHcx5xKhPxj4iW4jepf"`
 	MaxComputeUnitPrice  uint64        `env:"SOLANA_VENUE_MAX_COMPUTE_UNIT_PRICE" envDefault:"5000000"`
 	PhoenixAPIURL        string        `env:"PHOENIX_API_URL" envDefault:"https://perp-api.phoenix.trade"`
 	PhoenixOnboarder     string        `env:"PHOENIX_ONBOARDER"`
@@ -326,26 +331,56 @@ func (t Trading) Validate() error {
 	if _, err := t.SolanaPrograms(); err != nil {
 		return err
 	}
+	if _, err := t.SolanaCoSigners(); err != nil {
+		return err
+	}
 	return nil
 }
 
 // SolanaPrograms returns each Solana venue's program list as public keys, refusing an empty list or a key that does not parse.
 func (t Trading) SolanaPrograms() (map[string][]sol.PublicKey, error) {
-	lists := map[string][]string{"jupiter": t.JupiterPrograms, "phoenix": t.PhoenixPrograms, "world": t.WorldPrograms}
+	lists := map[string][]string{"jupiter": t.JupiterPrograms, "phoenix": t.PhoenixPrograms, "world": t.WorldPrograms, "jupiter_pm": t.JupiterPMPrograms}
 	out := make(map[string][]sol.PublicKey, len(lists))
 	for venue, list := range lists {
 		if len(list) == 0 {
 			return nil, fmt.Errorf("SOLANA_VENUE_PROGRAMS_%s must name at least one program", strings.ToUpper(venue))
 		}
-		for _, raw := range list {
-			key, err := sol.PublicKeyFromBase58(strings.TrimSpace(raw))
-			if err != nil {
-				return nil, fmt.Errorf("SOLANA_VENUE_PROGRAMS_%s: %q is not a public key", strings.ToUpper(venue), raw)
-			}
-			out[venue] = append(out[venue], key)
+		keys, err := publicKeys("SOLANA_VENUE_PROGRAMS_"+strings.ToUpper(venue), list)
+		if err != nil {
+			return nil, err
 		}
+		out[venue] = keys
 	}
 	return out, nil
+}
+
+// SolanaCoSigners returns the keys each co-signed venue's own signer may be; an empty list lets no co-signer through.
+func (t Trading) SolanaCoSigners() (map[string][]sol.PublicKey, error) {
+	out := map[string][]sol.PublicKey{}
+	for venue, list := range map[string][]string{"world": t.WorldCoSigners, "jupiter_pm": t.JupiterPMCoSigners} {
+		keys, err := publicKeys("SOLANA_VENUE_COSIGNERS_"+strings.ToUpper(venue), list)
+		if err != nil {
+			return nil, err
+		}
+		out[venue] = keys
+	}
+	return out, nil
+}
+
+// publicKeys parses a setting's list of Solana public keys, skipping blanks and naming the setting when one does not parse.
+func publicKeys(name string, list []string) ([]sol.PublicKey, error) {
+	keys := []sol.PublicKey{}
+	for _, raw := range list {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		key, err := sol.PublicKeyFromBase58(strings.TrimSpace(raw))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %q is not a public key", name, raw)
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
 }
 
 // Onboarder returns Phoenix's onboarder key, or the zero key when PHOENIX_ONBOARDER is unset.
@@ -366,8 +401,11 @@ type validator interface {
 func Load() (Config, error) {
 	var cfg Config
 	if err := load(&cfg.Server, &cfg.Postgres, &cfg.Roles, &cfg.Deployment, &cfg.Auth, &cfg.Privy, &cfg.Chains, &cfg.CCTP,
-		&cfg.Hyperliquid, &cfg.Secrets, &cfg.Staff, &cfg.Prices, &cfg.Anchor, &cfg.Trading, &cfg.Abuse); err != nil {
+		&cfg.Hyperliquid, &cfg.Secrets, &cfg.Staff, &cfg.Prices, &cfg.Anchor, &cfg.Trading, &cfg.Vendoring, &cfg.Abuse); err != nil {
 		return cfg, err
+	}
+	if cfg.Vendoring.Enabled() && cfg.Auth.SigningKey == "" {
+		return cfg, errors.New("config: AUTH_SIGNING_KEY must be set when VENDORING_URL is: the wallet calls vendoring with its own service tokens")
 	}
 	redis, err := loadRedis()
 	if err != nil {
@@ -560,6 +598,9 @@ func (a *Auth) Validate() error {
 	if a.ClockSkew < 0 {
 		errs = append(errs, errors.New("AUTH_CLOCK_SKEW must not be negative"))
 	}
+	if (a.SigningKey == "") != (a.SigningKeyID == "") {
+		errs = append(errs, errors.New("AUTH_SIGNING_KEY and AUTH_SIGNING_KEY_ID must be set together"))
+	}
 	if err := auth.CheckAlgorithms(auth.User, a.StaffAlgorithms); len(a.StaffAlgorithms) > 0 && err != nil {
 		errs = append(errs, fmt.Errorf("AUTH_STAFF_ALGORITHMS: %w", err))
 	}
@@ -703,6 +744,42 @@ func (a *Anchor) Validate() error {
 	}
 	if a.Endpoint != "" && !isHTTPS(a.Endpoint) {
 		errs = append(errs, errors.New("ANCHOR_S3_ENDPOINT must be an https URL"))
+	}
+	return errors.Join(errs...)
+}
+
+// Vendoring holds where the vendoring service is, how its venue switches are read, and the issuer its own tokens carry.
+type Vendoring struct {
+	URL      string        `env:"VENDORING_URL"`
+	Audience string        `env:"VENDORING_AUDIENCE" envDefault:"ultrafinance-vendoring-service"`
+	Issuer   string        `env:"VENDORING_ISSUER" envDefault:"ultrafinance-vendoring-service"`
+	CacheTTL time.Duration `env:"VENDORING_VENUE_CACHE_TTL" envDefault:"5s"`
+	Timeout  time.Duration `env:"VENDORING_TIMEOUT" envDefault:"5s"`
+}
+
+// Enabled reports whether VENDORING_URL is set.
+func (v *Vendoring) Enabled() bool {
+	return v.URL != ""
+}
+
+// Validate checks the address is plain https or local http, the audience and issuer are set, the cache short and the timeout positive.
+func (v *Vendoring) Validate() error {
+	var errs []error
+	if u, err := url.Parse(v.URL); v.URL != "" && (err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Scheme != "https" && (u.Scheme != "http" || !slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())))) {
+		errs = append(errs, errors.New("VENDORING_URL must be a plain https URL, or http on localhost"))
+	}
+	if v.Audience == "" {
+		errs = append(errs, errors.New("VENDORING_AUDIENCE must not be empty"))
+	}
+	if v.Issuer == "" {
+		errs = append(errs, errors.New("VENDORING_ISSUER must not be empty"))
+	}
+	if v.CacheTTL < 0 || v.CacheTTL > time.Minute {
+		errs = append(errs, errors.New("VENDORING_VENUE_CACHE_TTL must be between 0 and 1m"))
+	}
+	if v.Timeout <= 0 {
+		errs = append(errs, errors.New("VENDORING_TIMEOUT must be positive"))
 	}
 	return errors.Join(errs...)
 }

@@ -1,8 +1,7 @@
-// The payout rules shared by the API and the workers. Destinations are checked and normalised (EVM addresses
-// lowercased) before they are saved, and a repeat of the same address or bank reference returns the saved
-// one. A payout is written and its amount held in the ledger in one transaction; the ledger post runs last so
-// its balance locks are held as briefly as possible. Ledger keys come from the payout id, so retries repost nothing.
-
+// Package payout holds the payout rules shared by the API and the workers. Destinations are checked and normalised
+// before they are saved, and a repeat of the same address or bank reference returns the saved one. A payout is written
+// and its amount held in the ledger in one transaction, the post last; ledger keys come from the payout id, so retries
+// repost nothing.
 package payout
 
 import (

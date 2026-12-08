@@ -1,7 +1,6 @@
-// The reserve proposer's types and its two calls from the payout code: Propose writes the pending proposal for a
-// reserve movement, keyed by the movement so a repeat writes nothing; Withdraw voids it when the payout is cancelled
-// and refuses once staff have prepared it. Both run inside the caller's transaction where one is given.
-
+// Package reserve holds the reserve proposer's types and its two calls from the payout code: Propose writes the pending
+// proposal for a reserve movement, keyed by the movement so a repeat writes nothing; Withdraw voids it when the payout
+// is cancelled and refuses once staff have prepared it. Both run inside the caller's transaction when given one.
 package reserve
 
 import (

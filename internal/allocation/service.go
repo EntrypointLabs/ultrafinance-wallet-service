@@ -1,8 +1,7 @@
-// Allocation and deallocation requests: validate, provision the customer's wallet and account on the venue (HyperCore by
-// default, or a Solana venue through their Solana wallet), then in one transaction write the movement, its audit event
-// and the ledger post (the post last, so its balance locks are held for the shortest time). Retries with the same
-// Idempotency-Key return the first movement.
-
+// Package allocation handles allocation and deallocation requests: validate, provision the customer's wallet and venue
+// account (HyperCore by default, or a Solana venue), then in one transaction write the movement, its audit event and
+// the ledger post, the post last so its balance locks are held briefly. A retry with the same Idempotency-Key returns
+// the first movement.
 package allocation
 
 import (

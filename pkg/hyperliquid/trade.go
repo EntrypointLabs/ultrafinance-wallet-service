@@ -1,9 +1,7 @@
-// Checks a trading action the routing service wants the customer's wallet to sign and builds the message for it.
-// The action arrives already packed with msgpack, exactly as Hyperliquid hashes it. We read it from those same bytes
-// into strict shapes for orders, cancels, modifies and leverage, refusing any other type, any field we do not know,
-// repeated keys at any depth and trailing bytes; then hash the bytes with the nonce into the "Agent" message the
-// routing service's client builds, so what we check is exactly what gets signed. An order action may name one
-// builder and its fee, never sub-builders; whether that builder and fee are the right ones is the signer's check.
+// Checks a trading action the routing service wants a customer's wallet to sign, from the same msgpack bytes Hyperliquid
+// hashes: only orders, cancels, modifies and leverage, refusing unknown fields, repeated keys and trailing bytes. The
+// bytes and nonce are then hashed into the "Agent" message, so what is checked is what is signed. An order may name one
+// builder and fee; whether they are right is the signer's check.
 
 package hyperliquid
 

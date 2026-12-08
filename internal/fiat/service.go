@@ -1,8 +1,7 @@
-// Applies provider events to fiat_transfer rows and posts the ledger entries fiat money needs. Status moves are
-// guarded on the current status so a repeated event changes nothing, and ledger keys come from the transfer
-// id. Crediting locks the transfer row, so a return and a credit from different replicas never cross. The
-// ledger post is always the last statement of its transaction.
-
+// Package fiat applies provider events to fiat_transfer rows and posts the ledger entries fiat money needs. Status
+// moves are guarded on the current status so a repeated event changes nothing, and ledger keys come from the transfer
+// id. Crediting locks the transfer row, so a return and a credit never cross. The ledger post is always the last
+// statement of its transaction.
 package fiat
 
 import (

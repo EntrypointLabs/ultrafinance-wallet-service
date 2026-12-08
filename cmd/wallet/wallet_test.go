@@ -1,7 +1,7 @@
-// Checks the wiring that decides who may call what: every /v1 route refuses publishable keys and keys without its
-// scope, every /admin/v1 route refuses inactive staff, two API keys never share a retry answer, the login check
-// refuses roles that skip the database's rules, and every changing route is audited (with the caller's address,
-// user agent and device id) or listed with a reviewed reason. Needs POSTGRES_TEST_DSN.
+// Checks the wiring that decides who may call what: /v1 refuses publishable and unscoped keys, /admin/v1 inactive staff,
+// the vendoring routes other services, unknown businesses and writes without wallet:write or a retry key; callers never
+// share a retry answer; the login check refuses unsafe roles; every changing route is audited or has a reviewed reason.
+// Needs POSTGRES_TEST_DSN.
 
 package main
 
@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
+	sol "github.com/gagliardetto/solana-go"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -32,6 +34,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/payout"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/testdb"
 )
 
@@ -42,7 +45,8 @@ func testConfig() config.Config {
 			RateLimitRPS: 10000, RateLimitBurst: 10000, RequestTimeout: 5 * time.Second, MaxBodyBytes: 1 << 20,
 			IdempotencyTTL: time.Hour, IdempotencyLock: time.Minute,
 		},
-		Secrets: config.Secrets{IdempotencyKey: "test-hmac-key"},
+		Secrets:   config.Secrets{IdempotencyKey: "test-hmac-key"},
+		Vendoring: config.Vendoring{Issuer: "ultrafinance-vendoring-service"},
 	}
 }
 
@@ -66,15 +70,78 @@ func staffSigner(t *testing.T) (*auth.Signer, *auth.Verifier) {
 // router builds the real wallet routes with the given key check in place of the API key lookup.
 func router(t *testing.T, d testdb.DB, check gin.HandlerFunc, verifier *auth.Verifier) *gin.Engine {
 	t.Helper()
+	return routerWith(t, d, httpapi.Guards{APIKey: keyGuards(check), Staff: gin.HandlersChain{auth.RequireUserJWT(verifier, "wallet")}})
+}
+
+// routerWith builds the real wallet routes behind the given guards.
+func routerWith(t *testing.T, d testdb.DB, guards httpapi.Guards) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	a := &app{cfg: testConfig(), log: zap.NewNop(), db: pools{app: d.App, platform: d.Platform, recon: d.Reconciler}}
+	a.payouts = payout.NewService(d.App.DB, zap.NewNop(), nil, nil, nil, nil)
 	e := gin.New()
-	guards := httpapi.Guards{
-		APIKey: keyGuards(check),
-		Staff:  gin.HandlersChain{auth.RequireUserJWT(verifier, "wallet")},
-	}
 	httpapi.Register(e, httpapi.Deps{DB: d.App, Log: zap.NewNop(), Cfg: a.cfg, Errors: httpapi.NewErrorMapper()}, guards, "{}", a.modules()...)
 	return e
+}
+
+// TestVendoringRoutes checks only the vendoring service may use its business routes, and how they read, write and replay.
+func TestVendoringRoutes(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	biz := testdb.App(t, d.Admin)
+	signers, verifier := testdb.ServiceSigners(t, "ultrafinance-vendoring-service", "ultrafinance-routing-service")
+	signer, routing := signers[0], signers[1]
+	e := routerWith(t, d, httpapi.Guards{Service: gin.HandlersChain{auth.RequireServiceJWT(verifier, "wallet", httpapi.ScopeInternalRead)}})
+	sendAs := func(from *auth.Signer, method, path, key string, scopes ...string) *httptest.ResponseRecorder {
+		token, err := from.ServiceTokenWithScopes("wallet", scopes...)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		return w
+	}
+	send := func(method, path, key string, scopes ...string) *httptest.ResponseRecorder {
+		return sendAs(signer, method, path, key, scopes...)
+	}
+	base := "/internal/v1/apps/" + strconv.Itoa(biz.AppID)
+	reward := base + "/referral-rewards/" + uuid.NewString()
+	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards", "/treasury"} {
+		w := sendAs(routing, http.MethodGet, base+path, "", httpapi.ScopeInternalRead)
+		require.Equal(t, http.StatusForbidden, w.Code, "routing with wallet:read may not read %s", path)
+	}
+	for _, path := range []string{reward + "/cancel", reward + "/paid"} {
+		w := sendAs(routing, http.MethodPost, path, "r1", httpapi.ScopeInternalRead, httpapi.ScopeInternalWrite)
+		require.Equal(t, http.StatusForbidden, w.Code, "routing with wallet:write may not write %s", path)
+	}
+	lookup := sendAs(routing, http.MethodGet, "/internal/v1/solana/accounts/"+sol.NewWallet().PublicKey().String(), "", httpapi.ScopeInternalRead, httpapi.ScopeSolanaSign)
+	require.Equal(t, http.StatusNotFound, lookup.Code, "routing's own routes are unchanged")
+	for _, path := range []string{"/payouts", "/payout-destinations", "/referral-rewards?status=pending&limit=10"} {
+		w := send(http.MethodGet, base+path, "", httpapi.ScopeInternalRead)
+		require.Equal(t, http.StatusOK, w.Code, path)
+		require.JSONEq(t, `{"items":[]}`, w.Body.String(), path)
+	}
+	w := send(http.MethodGet, base+"/treasury", "", httpapi.ScopeInternalRead)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"balances"`)
+	require.Equal(t, http.StatusBadRequest, send(http.MethodGet, base+"/referral-rewards?customer_id=nope", "", httpapi.ScopeInternalRead).Code)
+	require.Equal(t, http.StatusNotFound, send(http.MethodGet, "/internal/v1/apps/999999999/payouts", "", httpapi.ScopeInternalRead).Code)
+	require.Equal(t, http.StatusUnauthorized, call(e, http.MethodGet, base+"/payouts", ""))
+
+	cancel := base + "/referral-rewards/" + uuid.NewString() + "/cancel"
+	require.Equal(t, http.StatusForbidden, send(http.MethodPost, cancel, "k1", httpapi.ScopeInternalRead).Code, "writes need wallet:write")
+	require.Equal(t, http.StatusBadRequest, send(http.MethodPost, cancel, "", httpapi.ScopeInternalRead, httpapi.ScopeInternalWrite).Code, "writes need a retry key")
+	require.Equal(t, http.StatusNotFound, send(http.MethodPost, "/internal/v1/apps/999999999/referral-rewards/"+uuid.NewString()+"/paid", "k1", httpapi.ScopeInternalRead, httpapi.ScopeInternalWrite).Code)
+	first := send(http.MethodPost, cancel, "k1", httpapi.ScopeInternalRead, httpapi.ScopeInternalWrite)
+	require.Equal(t, http.StatusNotFound, first.Code, "another business's or an unknown reward")
+	again := send(http.MethodPost, cancel, "k1", httpapi.ScopeInternalRead, httpapi.ScopeInternalWrite)
+	require.Equal(t, first.Code, again.Code)
+	n, err := d.Admin.NewSelect().Table("idempotency_record").Where("app_id = ?", biz.AppID).Where("api_key_id is null").Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n, "the retry key is kept under the business, with no API key")
 }
 
 // concrete fills every path parameter of a route pattern with a usable value.
@@ -241,6 +308,8 @@ var audited = map[string]string{
 	"POST /v1/payout-destinations":                                          "payout_destination.create",
 	"POST /v1/payouts":                                                      "payout.create",
 	"POST /v1/referral-rewards/:id/cancel":                                  "referral.reward_cancelled",
+	"POST /internal/v1/apps/:app_id/referral-rewards/:id/cancel":            "referral.reward_cancelled",
+	"POST /internal/v1/apps/:app_id/referral-rewards/:id/paid":              "referral.reward_marked_paid",
 	"POST /v1/referral-rewards/:id/paid":                                    "referral.reward_marked_paid",
 	"POST /v1/treasury/deposit-addresses":                                   "deposit_address.created",
 	"PUT /admin/v1/apps/:app_id/trading-limits":                             "trading_limits.set",

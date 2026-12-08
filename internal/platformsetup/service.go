@@ -1,8 +1,7 @@
-// The platform setup service and the reserve flows. A reserve's address follows from its owners, threshold and
-// deploy salt, so the row is stored with that address at once and a retried create finds it again. Creating
-// returns what staff submit on chain; activating reads the multisig back and refuses unless its owners and
-// threshold are exactly the stored ones. The service builds transactions but never signs for a reserve.
-
+// Package platformsetup is the platform setup service and the reserve flows. A reserve's address follows from its
+// owners, threshold and deploy salt, so the row is stored with it at once and a retried create finds it again.
+// Activating reads the multisig back and refuses unless its owners and threshold match. It builds transactions but
+// never signs for a reserve.
 package platformsetup
 
 import (

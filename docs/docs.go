@@ -3263,7 +3263,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "Signs a Jupiter, Phoenix or World transaction with the customer's own wallet. The customer's account must pay the fee and be the only signer, every program must be compute budget, a token program, associated token or one of the venue's, and no token instruction outside a venue program may be signed by the customer. A Jupiter or World order must name its market and notional_usdc; a Phoenix order its market and leverage, and unless reduce_only the notional_usdc it moves, which counts against the order and daily turnover caps; a Phoenix transaction with neither is a cancel or collateral move. The same message replays the same signature; the same request_id with another message is refused. A Phoenix withdrawal names collateral {kind: withdraw, amount in base units}: its one SPL approval, to the Ember state from the customer's own canonical-token account that its Ember withdraw converts, must be for exactly that amount. A Phoenix registration may carry Phoenix's onboarder (PHOENIX_ONBOARDER) as a second signer when it only registers the customer's own trader account and has the onboarder grant it capabilities; the customer signs first and the onboarder's signature is left empty.",
+                "description": "Signs a Jupiter, Phoenix, World or Jupiter prediction (jupiter_pm) transaction with the customer's own wallet. The customer's account must pay the fee and is the only signer, except that a World or jupiter_pm order may name one of the venue's pinned co-signers (SOLANA_VENUE_COSIGNERS_WORLD, empty by default so World orders carrying World's Lander are refused until it is pinned; SOLANA_VENUE_COSIGNERS_JUPITER_PM, Jupiter's authority by default): the customer signs only its own slot, a co-signature already on the transaction must verify and is kept, and an empty co-signer slot is left for the venue (World's Lander) to fill. A World or jupiter_pm buy (an order with a positive notional_usdc) is refused unless the business has switched that prediction venue on in the vendoring console, and answers 503 prediction_venues_unavailable when the switches cannot be read; a sell (notional_usdc 0) is signed whether the venue is on or off, so customers can exit positions, and never reads the switches. Otherwise every program must be compute budget, a token program, associated token or one of the venue's, and no token instruction outside a venue program may be signed by the customer. A Jupiter, World or jupiter_pm order must name its market and notional_usdc; a Phoenix order its market and leverage, and unless reduce_only the notional_usdc it moves, which counts against the order and daily turnover caps; a Phoenix transaction with neither is a cancel or collateral move. The same message replays the same signature; the same request_id with another message is refused. A Phoenix withdrawal names collateral {kind: withdraw, amount in base units}: its one SPL approval, to the Ember state from the customer's own canonical-token account that its Ember withdraw converts, must be for exactly that amount. A Phoenix registration may carry Phoenix's onboarder (PHOENIX_ONBOARDER) as a second signer when it only registers the customer's own trader account and has the onboarder grant it capabilities; the customer signs first and the onboarder's signature is left empty.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3349,7 +3349,388 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "The shared signing rate store is down (code unavailable); nothing was signed",
+                        "description": "The shared signing rate store is down (code unavailable), or the business's prediction venue switches cannot be read from vendoring (code prediction_venues_unavailable); nothing was signed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/payout-destinations": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same paging and reply as GET /v1/payout-destinations. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List a business's payout destinations (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-payout_DestinationView"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/payouts": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same paging and reply as GET /v1/payouts. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List a business's payouts (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-payout_PayoutView"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/referral-rewards": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same filters and reply as GET /v1/referral-rewards. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List a business's referral rewards (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Recipient customer id",
+                        "name": "customer_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Referral link id",
+                        "name": "referral_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Reward status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, at most 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-referral_Reward"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/referral-rewards/{id}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same rules and reply as POST /v1/referral-rewards/{id}/cancel. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Cancel a business's referral reward (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Reward id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Retry key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/referral.Reward"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business or reward",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "No longer cancellable",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/referral-rewards/{id}/paid": {
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same rules and reply as POST /v1/referral-rewards/{id}/paid. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Mark a business's referral reward paid (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Reward id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Retry key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The business's own payment reference",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/referral.MarkPaidBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/referral.Reward"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business or reward",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Not released to the business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/treasury": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same reply as GET /v1/treasury. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Treasury balances of a business (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/staffledger.treasuryReply"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4824,7 +5205,8 @@ const docTemplate = `{
                         "hyperliquid",
                         "jupiter",
                         "phoenix",
-                        "world"
+                        "world",
+                        "jupiter_pm"
                     ]
                 }
             }
@@ -6396,7 +6778,8 @@ const docTemplate = `{
                     "enum": [
                         "jupiter",
                         "phoenix",
-                        "world"
+                        "world",
+                        "jupiter_pm"
                     ]
                 }
             }

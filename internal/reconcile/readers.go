@@ -1,9 +1,7 @@
-// Balance readers for each chain family, built on the wallet's chain clients. EVM reads the token or native
-// balance at the current head block; Solana reads the owner's associated USDC token account, adds the tokens it
-// holds at cost and reports the slot it was read at; HyperCore reads the account's withdrawable USDC (unified
-// account) and reports the time Hyperliquid answered, in milliseconds, since HyperCore has no block number to give.
-// Phoenix reads a trader's settled collateral less the funding settled into it, which the ledger does not book, and
-// refuses while Phoenix shows trades or collateral moves the settlement worker has not booked yet.
+// Balance readers per chain family. EVM reads the token or native balance at the head block; Solana reads the owner's
+// USDC token account plus tokens held at cost, with the slot; HyperCore reads withdrawable USDC, with Hyperliquid's
+// answer time in milliseconds as its block. Phoenix reads settled collateral less funding the ledger does not book, and
+// refuses while Phoenix shows trades or collateral moves settlement has not booked yet.
 
 package reconcile
 

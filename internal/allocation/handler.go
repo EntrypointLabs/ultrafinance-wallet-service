@@ -21,7 +21,7 @@ import (
 // AmountBody is the request body of an allocation or deallocation; venue defaults to hyperliquid.
 type AmountBody struct {
 	Amount model.Amount `json:"amount" binding:"required"`
-	Venue  string       `json:"venue,omitempty" enums:"hyperliquid,jupiter,phoenix,world"`
+	Venue  string       `json:"venue,omitempty" enums:"hyperliquid,jupiter,phoenix,world,jupiter_pm"`
 }
 
 // handler serves the allocation routes.

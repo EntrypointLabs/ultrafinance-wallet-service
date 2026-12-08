@@ -1,8 +1,7 @@
-// Runs the housekeeping jobs with several replicas at once: checkpoints are written once per pass, chain onto each
-// other, match an independent recomputation and are anchored once, in memory and in a fake locked S3 bucket, and the
-// verifier catches a changed anchor or row, for the ledger and the signature record alike; a period is opened
-// idempotently, closed in two steps exactly once each, refuses postings dated inside it, and gets one snapshot per
-// account with the right balance.
+// Runs housekeeping with several replicas at once: checkpoints are written once per pass, chain together, match an
+// independent recomputation and are anchored once, and the verifier catches a changed anchor or row, for the ledger and
+// the signature record. A period opens idempotently, closes in two steps exactly once each, refuses postings dated
+// inside it and gets one correct snapshot per account.
 
 package housekeeping
 

@@ -1,6 +1,6 @@
-// HTTP handlers for payout destinations and payouts. Business routes sit under /v1 behind the API key guard;
-// CallerOf reads the app and actor that guard put on the request. Staff can cancel a payout that has not
-// started sending through /admin/v1. Writes answer 201 when they made something and 200 when they found it.
+// HTTP handlers for payout destinations and payouts. Business routes sit under /v1 behind the API key guard; CallerOf
+// reads the app and actor its guard put on the request. The vendoring service lists them under /internal/v1/apps/{app_id},
+// and staff cancel a payout not yet sending through /admin/v1. Writes answer 201 when they made something, else 200.
 
 package payout
 
@@ -45,7 +45,43 @@ func Module(svc *Service, caller CallerOf) httpapi.Module {
 		r.API.GET("/payouts", read, h.listPayouts)
 		r.API.GET("/payouts/:id", read, h.getPayout)
 		r.Admin.POST("/apps/:app_id/payouts/:id/cancel", append(d.Strict(httpapi.LimitStaffSign), httpapi.RequireStaff(d, httpapi.StaffAdmin, httpapi.StaffRisk), h.cancelPayout)...)
+		r.Internal.GET("/apps/:app_id/payout-destinations", httpapi.RequireVendoringApp(d), h.serviceListDestinations)
+		r.Internal.GET("/apps/:app_id/payouts", httpapi.RequireVendoringApp(d), h.serviceListPayouts)
 	}
+}
+
+// serviceListDestinations handles GET /internal/v1/apps/{app_id}/payout-destinations.
+// @Summary List a business's payout destinations (service)
+// @Description For the vendoring console. Same paging and reply as GET /v1/payout-destinations. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[DestinationView]
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/payout-destinations [get]
+func (h *Handler) serviceListDestinations(c *gin.Context) {
+	h.listDestinations(c)
+}
+
+// serviceListPayouts handles GET /internal/v1/apps/{app_id}/payouts.
+// @Summary List a business's payouts (service)
+// @Description For the vendoring console. Same paging and reply as GET /v1/payouts. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[PayoutView]
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/payouts [get]
+func (h *Handler) serviceListPayouts(c *gin.Context) {
+	h.listPayouts(c)
 }
 
 // createDestination handles POST /v1/payout-destinations.

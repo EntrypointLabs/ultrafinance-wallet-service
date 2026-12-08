@@ -1,10 +1,7 @@
-// Runs one reconciliation pass: lists the holding accounts in scope, a batch at a time, with their address and asset,
-// compares each ledger balance (a Solana wallet's with its positions at cost) with the chain's or the venue's, each
-// read under a timeout, writes a reconciliation_result per comparison and a reconciliation_skip per holding left for
-// the next run, confirms a mismatch with a second read before acting on it, pauses a platform wallet that does not
-// match and tells staff. Runs and results are written as
-// uf_reconciler; the pause is written as uf_platform, the only role that may change a platform wallet's status.
-
+// Package reconcile runs reconciliation passes: it compares each holding's ledger balance with the chain or venue, a
+// batch at a time under a timeout, and writes a result per comparison and a skip per deferred holding. A mismatch is
+// confirmed by a second read, then the platform wallet is paused and staff told. Results are written as uf_reconciler,
+// the pause as uf_platform.
 package reconcile
 
 import (

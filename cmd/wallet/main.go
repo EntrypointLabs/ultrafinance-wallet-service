@@ -1,10 +1,7 @@
-// Starts the wallet service. "migrate" loads only the server, database and network settings, logs in as
-// MIGRATE_POSTGRES_USER, applies the wallet SQL files and seeds that network's chains and assets, one replica at a
-// time (vendoring migrations must run first). Serving refuses to start unless POSTGRES_USER is a plain uf_app member.
-// "verify-checkpoints" recomputes the ledger checkpoint chain and compares it with the S3 anchors. With no argument it
-// opens the uf_platform and uf_reconciler pools, starts every worker, builds the web server with its guards and
-// serves until a stop signal, then lets the workers finish their round.
-
+// Package main starts the wallet service. "migrate" logs in as MIGRATE_POSTGRES_USER, applies the wallet SQL files and
+// seeds the chains and assets once, after the vendoring migrations; "verify-checkpoints" checks the ledger checkpoint
+// chain against the S3 anchors. With no argument it refuses any login but a plain uf_app member, opens the uf_platform
+// and uf_reconciler pools, starts every worker and serves until a stop signal.
 // @title UltraFinance Wallet Service API
 // @version 1.0
 // @description Treasuries, customer allocations, movements, payouts and the ledger. API routes under /v1 take an API key, admin routes under /admin/v1 take a staff JWT and internal routes under /internal/v1 take a service JWT, all as "Bearer <token>" in the Authorization header. Amounts are strings of whole base units.
@@ -171,6 +168,9 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, opts []postg
 	upstreams["solana rpc"] = cfg.Chains.Solana.RPCURL
 	upstreams["cctp iris"] = cfg.CCTP.IrisURL
 	upstreams["hyperliquid"] = cfg.Hyperliquid.APIURL
+	if cfg.Vendoring.Enabled() {
+		upstreams["vendoring"] = cfg.Vendoring.URL
+	}
 	go pqtls.Report(ctx, log, upstreams)
 	verifier := auth.NewVerifier(fetcher, auth.WithClockSkew(cfg.Auth.ClockSkew), auth.WithLogger(log))
 
@@ -191,6 +191,9 @@ func serve(ctx context.Context, cfg config.Config, db *postgres.DB, opts []postg
 	}
 	var draining atomic.Bool
 	deps := httpapi.Deps{DB: db, Log: log, Cfg: cfg, Errors: httpapi.NewErrorMapper(), Draining: &draining, Rates: c.limits, Shield: shield}
+	if c.tokens != nil {
+		deps.JWKS = c.tokens.JWKSHandler()
+	}
 	httpapi.Register(engine, deps, guards, docs.SwaggerInfo.ReadDoc(), a.modules()...)
 	a.mountWebhooks(engine)
 

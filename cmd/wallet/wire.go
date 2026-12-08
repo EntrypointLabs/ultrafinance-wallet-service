@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
 	"sync"
 	"time"
 
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/counter"
 	"github.com/EntrypointLabs/ultrafinance-kit/email"
 	"github.com/EntrypointLabs/ultrafinance-kit/idempotency"
@@ -29,7 +31,6 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/alert"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/allocation"
-	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/backoff"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/builderfee"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/chainreader"
@@ -56,6 +57,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/staffledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/transit"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/vendoring"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/cctp"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/evm"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/hyperliquid"
@@ -71,6 +73,7 @@ const (
 	hlCooldown       = 30 * time.Second
 	hlAttemptTimeout = 10 * time.Second
 	fiatWebhookPath  = "/webhooks/fiat/:provider"
+	vendoringRead    = "vendoring:read"
 )
 
 // pools holds the service's three connection pools, one per database role.
@@ -127,15 +130,17 @@ func (p pools) close() error {
 
 // clients holds every outside client and the one Privy signer every signing path goes through.
 type clients struct {
-	privy  *privy.Client
-	evm    map[string]*evm.Client
-	solana *solana.Client
-	hl     *hyperliquid.Client
-	iris   *cctp.Client
-	signer *signing.AddressSigner
-	cctp   cctp.Addresses
-	redis  *kitredis.Client
-	limits *counter.Store
+	privy     *privy.Client
+	evm       map[string]*evm.Client
+	solana    *solana.Client
+	hl        *hyperliquid.Client
+	iris      *cctp.Client
+	signer    *signing.AddressSigner
+	cctp      cctp.Addresses
+	redis     *kitredis.Client
+	limits    *counter.Store
+	tokens    *auth.Signer
+	vendoring *vendoring.Client
 }
 
 // newClients builds the outside clients; no network call is made until a worker or request uses one.
@@ -166,6 +171,9 @@ func newClients(ctx context.Context, cfg config.Config, app *postgres.DB, log *z
 			return clients{}, fmt.Errorf("%s rpc: %w", chainID, err)
 		}
 	}
+	if c.tokens, c.vendoring, err = vendoringClient(cfg); err != nil {
+		return clients{}, err
+	}
 	c.solana = solana.New(cfg.Chains.Solana)
 	c.signer.WithSolanaTokens(c.solana)
 	c.iris = cctp.NewClient(cfg.CCTP.IrisURL, "", pqtls.Client(cfg.Hyperliquid.Timeout))
@@ -191,6 +199,22 @@ func newClients(ctx context.Context, cfg config.Config, app *postgres.DB, log *z
 	}
 	c.limits = counter.New(c.redis.Raw(), app.DB, cfg.Server.ServiceName+":", log)
 	return c, nil
+}
+
+// vendoringClient returns this service's token signer when AUTH_SIGNING_KEY is set, and the vendoring client when VENDORING_URL is too.
+func vendoringClient(cfg config.Config) (*auth.Signer, *vendoring.Client, error) {
+	if cfg.Auth.SigningKey == "" {
+		return nil, nil, nil
+	}
+	tokens, err := auth.NewSigner(cfg.Server.ServiceName, cfg.Auth.SigningKey, cfg.Auth.SigningKeyID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("auth signing key: %w", err)
+	}
+	if !cfg.Vendoring.Enabled() {
+		return tokens, nil, nil
+	}
+	h := &http.Client{Timeout: cfg.Vendoring.Timeout, Transport: auth.Transport(tokens, cfg.Vendoring.Audience, nil, vendoringRead)}
+	return tokens, vendoring.New(cfg.Vendoring.URL, h, cfg.Vendoring.CacheTTL), nil
 }
 
 // close closes the EVM and Redis connections.
@@ -405,20 +429,25 @@ func (a *app) tradeLimits() *signing.TradeLimits {
 		PriceBandBps: t.PriceBandBps, SignRPS: t.SignRPS, SignBurst: t.SignBurst, MarketTTL: t.MarketTTL,
 		MaxOrderUSDC: maxOrder, MaxDailyTurnoverUSDC: maxDaily,
 	}
-	return signing.NewTradeLimits(a.db.app.DB, a.c.hl, a.c.limits, cfg)
+	limits := signing.NewTradeLimits(a.db.app.DB, a.c.hl, a.c.limits, cfg)
+	if a.c.vendoring != nil {
+		limits.WithPredictionVenues(a.c.vendoring)
+	}
+	return limits
 }
 
-// solanaVenues returns the programs each Solana venue's customer transactions may call, the compute unit price cap and Phoenix's onboarder.
+// solanaVenues returns the programs each Solana venue's customer transactions may call, the compute unit price cap, Phoenix's onboarder and the venues' own co-signers.
 func (a *app) solanaVenues() signing.SolanaVenues {
 	programs, _ := a.cfg.Trading.SolanaPrograms()
-	return signing.SolanaVenues{Programs: programs, MaxComputeUnitPrice: a.cfg.Trading.MaxComputeUnitPrice, Onboarder: a.cfg.Trading.Onboarder()}
+	coSigners, _ := a.cfg.Trading.SolanaCoSigners()
+	return signing.SolanaVenues{Programs: programs, MaxComputeUnitPrice: a.cfg.Trading.MaxComputeUnitPrice, Onboarder: a.cfg.Trading.Onboarder(), CoSigners: coSigners}
 }
 
-// idempotent returns the retry-key check for API key writes, keeping each key's stored answers apart from every other key's.
+// idempotent returns the retry-key check for API key and internal service writes, keeping each caller's stored answers apart.
 func (a *app) idempotent() gin.HandlerFunc {
 	return middleware.Idempotency(a.cfg.Server.IdempotencyTTL,
 		middleware.WithIdempotencyStore(idempotency.New(a.db.app.DB, a.cfg.Server.IdempotencyLock, []byte(a.cfg.Secrets.IdempotencyKey),
-			apikey.IdempotencyCaller, idempotency.WithNamespace("wallet"))),
+			retryCaller, idempotency.WithNamespace("wallet"))),
 		middleware.WithKeyScope(keyScope))
 }
 

@@ -1,7 +1,6 @@
-// HTTP routes for staff sweeps of the builder wallet, all under /admin/v1: an admin asks for a sweep with an
-// amount, a reason and an Idempotency-Key, and any staff member lists sweeps or reads one. The destination is never
-// a request field: a sweep always goes to our one active HyperCore till.
-
+// Package builderfee serves staff sweeps of the builder wallet under /admin/v1: an admin asks for a sweep with an
+// amount, a reason and an Idempotency-Key, and any staff member lists sweeps or reads one. The destination is never a
+// request field: a sweep always goes to our one active HyperCore till.
 package builderfee
 
 import (

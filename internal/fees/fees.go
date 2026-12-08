@@ -1,8 +1,7 @@
-// Holds a business's estimated fee in business_fee_held and settles the real fee against it. A hold belongs to
-// a payout, or else to a movement; every step takes a transaction advisory lock on that reference and posts under
-// a key built from its ids, so replicas racing on the same work post it once. A fee the business cannot cover is
-// charged as far as it can be, then recorded as a fee.shortfall audit event and reported to staff.
-
+// Package fees holds a business's estimated fee in business_fee_held and settles the real fee against it. A hold
+// belongs to a payout, or else to a movement; every step locks that reference and posts under a key built from its ids,
+// so racing replicas post once. A fee the business cannot cover is charged as far as it can be, then audited as
+// fee.shortfall and reported to staff.
 package fees
 
 import (

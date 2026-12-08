@@ -1,9 +1,7 @@
-// Creates business deposit addresses and gets end customers ready to trade. DepositAddress makes or finds the
-// one live address per business per chain and audits it when new; EnsureCustomerReady makes or finds the customer's Privy wallet, their
-// Hyperliquid account row and their place on the HyperCore till's allowlist (solana.go does the same for Solana). Both run
-// under an advisory lock per business and chain or per customer, so replicas never race to make the same thing;
-// every outside call goes through run, and every row is written with insert-on-conflict-do-nothing and read back.
-
+// Package provisioning creates business deposit addresses (one live per business per chain) and gets customers ready to
+// trade: EnsureCustomerReady makes or finds their Privy wallet, Hyperliquid account row and HyperCore till allowlist
+// entry (solana.go does Solana). Both run under advisory locks, and every row is insert-on-conflict-do-nothing then
+// read back.
 package provisioning
 
 import (

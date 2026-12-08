@@ -1,7 +1,6 @@
-// Reads a deployed Safe and the Allowance Module through any Caller, for example evm.Client.
-// Used to check a deployment landed where predicted, to fetch the nonce for the next SafeTx,
-// and to see how much spending limit is left before a till tries a pull.
-
+// Package safe builds and reads Safe multisigs; this reader reads a deployed Safe and the Allowance Module through any
+// Caller, to check a deployment landed where predicted, fetch the next SafeTx nonce and see how much spending limit is
+// left before a till pulls.
 package safe
 
 import (

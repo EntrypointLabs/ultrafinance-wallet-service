@@ -34,7 +34,7 @@ const Unit = "USDC"
 // unitDecimals is how many decimals a USDC ledger amount carries.
 const unitDecimals int32 = 6
 
-// Prices gives the price of one whole coin of one unit in another and names its source; the package doc states the contract.
+// Prices gives the price of one whole coin of one unit in another and names its source; docs/IMPLEMENTATION.md states the contract.
 type Prices interface {
 	Rate(ctx context.Context, fromUnit, toUnit string) (decimal.Decimal, string, error)
 }

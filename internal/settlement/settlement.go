@@ -1,9 +1,7 @@
-// The settlement worker: each pass lists funded Hyperliquid accounts, and Phoenix and Solana wallet accounts when
-// their readers are set, and settles each under its own advisory lock, reading each stream since its cursor and
-// posting realised pnl and fees with keys from the venue's own ids. A fill's builder fee is posted as business_fee.
-// An event dated in a closed period is posted at the next open moment. The cursor only moves past posted events. A
-// refused post stalls the stream at that event, and staff are alerted once per account, stream and event.
-
+// Package settlement is the settlement worker: each pass settles every funded Hyperliquid account (and Phoenix and
+// Solana wallet accounts when their readers are set) under its own lock, reading each stream from its cursor and
+// posting realised pnl and fees keyed by the venue's ids. The cursor only moves past posted events; a refused post
+// stalls its stream with one alert.
 package settlement
 
 import (

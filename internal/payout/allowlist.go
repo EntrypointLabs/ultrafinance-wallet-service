@@ -1,9 +1,7 @@
-// Keeps each Base and Solana till's Privy allowlist in step with business payout destinations. A USDC destination
-// whose 24-hour wait is over is added to its chain's till condition set (a lowercase EVM address, or on Solana the
-// owner's USDC token account); a removed one is taken out. Each change writes its intent row first, runs under a
-// per-address advisory lock so replicas and destinations sharing an address queue, and counts as done only once
-// Privy has answered, so a crash is retried without adding or removing twice. The signing gate holds a till payout
-// until its destination's add has succeeded.
+// Keeps each Base and Solana till's Privy allowlist in step with payout destinations: a USDC destination past its 24-hour
+// wait is added (lowercase EVM address, or the owner's Solana USDC token account), a removed one taken out. Each change
+// writes its intent first, runs under a per-address lock and is done only once Privy answers. The gate holds a till
+// payout until its add has succeeded.
 
 package payout
 

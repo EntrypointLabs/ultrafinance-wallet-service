@@ -1,7 +1,6 @@
-// Records what each confirmed leg paid in gas and books it. RecordFee stamps the fee on the leg and posts gas_spend
-// (our expense, out of the wallet that sent the leg, in native coin); Charge then settles gas_charge, the same cost
-// in USDC at a recorded price, or parks the leg in gas_charge_pending while no price exists.
-
+// Package gas records what each confirmed leg paid in gas and books it. RecordFee stamps the fee on the leg and posts
+// gas_spend (our expense, in native coin); Charge then settles gas_charge, the same cost in USDC at a recorded price,
+// or parks the leg in gas_charge_pending while no price exists.
 package gas
 
 import (

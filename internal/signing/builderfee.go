@@ -1,9 +1,7 @@
-// The business trading fee a customer's order must carry. A business sets a perp and a spot fee in app_trading_fee; our one
-// active builder wallet collects it on Hyperliquid. A customer referred with a fee discount pays the fee less that
-// discount, under the terms in force when they were linked, until the discount's days run out; the result is rounded
-// down to whole tenths of a basis point. An order must name exactly that builder and fee once the customer's account
-// has approved the builder up to it, and no builder before that or when the fee is zero. A modify cannot name a
-// builder, so while a fee is due each modified order must stay an open order's market and side and not grow its size.
+// The business trading fee a customer's order must carry: the app's fee less any live referee discount from the terms
+// in force at linking, rounded down to tenths of a basis point. Once the account has approved our builder, an order must
+// name exactly that builder and fee, and no builder before that or when the fee is zero. While a fee is due, a modify
+// (which cannot name a builder) must stay an open order's market and side and not grow its size.
 
 package signing
 

@@ -1,11 +1,7 @@
-// The payout worker. Each requested payout is locked on its own and sent one of three ways: from the till on
-// the destination's chain when the reserve's spending limit covers it, as a reserve movement for the 2-of-3
-// signers when it does not, or to the fiat provider for a bank destination. Bank payouts are marked sending
-// before the provider is called with the payout id as its reference, so a crash is finished by the next run;
-// a stranded one is re-stamped before the retry, so only one replica calls the provider per wait period, and it
-// is retried with the same reference whatever happened to its destination since, because the provider may
-// already be paying it. Only a provider's final refusal fails a sent payout. A payout that errors waits out a
-// doubling delay in work_backoff, so it never holds up the payouts behind it.
+// The payout worker: each payout goes from the till when the reserve's spending limit covers it, to the 2-of-3 signers
+// when not, or to the fiat provider for a bank. Bank payouts are marked sending first and use the payout id as
+// reference, so they are retried with it whatever happened to the destination, and fail only on a final refusal. A
+// failing payout waits in work_backoff.
 
 package payout
 

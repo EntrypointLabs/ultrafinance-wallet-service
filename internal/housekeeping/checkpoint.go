@@ -1,8 +1,7 @@
-// Ledger and signature record checkpoints. For each chain a pass, holding that chain's advisory lock so two replicas
-// never overlap and it never forks, reads the last checkpoint, notes the highest visible seq and the transaction
-// horizon, waits for older transactions to finish, hashes the rows after the last checkpoint up to that seq and
-// stores the chained digest. Unanchored checkpoints of both chains are then copied to write-once storage and stamped.
-
+// Package housekeeping makes ledger and signature record checkpoints. Per chain, under that chain's advisory lock so
+// passes never overlap or fork, it reads the last checkpoint, notes the highest visible seq and the transaction
+// horizon, waits for older transactions, hashes the newer rows up to that seq and stores the chained digest. Unanchored
+// checkpoints are then copied to write-once storage.
 package housekeeping
 
 import (

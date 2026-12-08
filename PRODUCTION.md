@@ -117,7 +117,10 @@ All under `/admin/v1/platform`, with an `Idempotency-Key`. The RUNBOOK has the r
 | Caller | Service-token scopes |
 | --- | --- |
 | Routing service | `wallet:read`, `hyperliquid:sign`, `solana:sign` (no other caller may hold `hyperliquid:sign` or `solana:sign`) |
-| Vendoring service and other internal callers | `wallet:read`, and `wallet:write` only if they write |
+| Vendoring service | `wallet:read` (payouts, payout destinations, referral rewards, treasury) and `wallet:write` (cancel or mark paid a referral reward); those routes also need the token's issuer to be `VENDORING_ISSUER`, so no other service may call them |
+| Other internal callers | `wallet:read`, and `wallet:write` only if they write |
+
+The wallet calls vendoring too, for each business's prediction venue switches: its tokens carry `vendoring:read` for the audience `VENDORING_AUDIENCE`.
 
 Register each issuer in `AUTH_SERVICE_ISSUERS` with its JWKS URL and audience. Set the staff issuer (the Stytch staff project, section 14) in `AUTH_STAFF_ISSUER` / `AUTH_STAFF_JWKS_URL` / `AUTH_STAFF_AUDIENCE` / `AUTH_STAFF_ALGORITHMS`. Staff must be active `platform_user` rows, found by `subject` = the token's `sub`, with the right role:
 - admin or risk to cancel payouts, change trading limits or pause wallets;
@@ -202,20 +205,22 @@ The routing service already signs through this service (its README, "Hyperliquid
 
 ## 10. Solana money path
 
-Customers trade Jupiter (spot), Phoenix (perps) and World (predictions) from one Privy Solana wallet each, which the routing service has sign through `POST /internal/v1/apps/{app_id}/customers/{id}/solana/sign`. Do these steps in order, on devnet first, after sections 5 and 6.
+Customers trade Jupiter (spot), Phoenix (perps), World and Jupiter prediction markets (`jupiter_pm`) from one Privy Solana wallet each, which the routing service has sign through `POST /internal/v1/apps/{app_id}/customers/{id}/solana/sign`. Do these steps in order, on devnet first, after sections 5 and 6.
 
 1. **Migrations.** The Solana tables, ledger kinds and settlement streams are part of the wallet's initial schema (section 1, step 3); there is nothing extra to apply.
 2. **Customer Solana wallet policy** (`PRIVY_CUSTOMER_SOLANA_WALLET_POLICY_ID`): render `privy.CustomerSolanaWalletPolicy` and create it in Privy. Give it:
    - `USDCMint`: the network's USDC mint;
    - `TillTokenAccounts`: the Solana till's USDC token account (its associated token account), listed inline. A condition set is refused, because a DENY rule cannot exclude one;
-   - `VenuePrograms`: every program in `SOLANA_VENUE_PROGRAMS_JUPITER`, `SOLANA_VENUE_PROGRAMS_PHOENIX` and `SOLANA_VENUE_PROGRAMS_WORLD`.
+   - `VenuePrograms`: every program in `SOLANA_VENUE_PROGRAMS_JUPITER`, `SOLANA_VENUE_PROGRAMS_PHOENIX`, `SOLANA_VENUE_PROGRAMS_WORLD` and `SOLANA_VENUE_PROGRAMS_JUPITER_PM` (an existing policy must be updated to add the jupiter_pm program before its orders can be signed).
 
    It allows the venue programs with the compute budget, associated token and both token programs, and USDC TransferChecked back to the till. It denies a token Transfer or TransferChecked to any other account, and every Burn and CloseAccount. Privy applies a DENY before any ALLOW. Privy cannot read BurnChecked, SetAuthority, Approve or ApproveChecked, so the signer's own check is the only control on those. Set the id, then restart the wallet: customer Solana wallets made before the id is set have no policy.
 3. **Solana till policy.** Apply it again with `POST /admin/v1/platform/wallets/{id}/policy` (an `Idempotency-Key`, the same recipients and caps as before). The new version adds the System transfer of at most `SOLANA_CUSTOMER_SOL_FLOAT_LAMPORTS` (the SOL float a customer's wallet needs for fees and rent) and the associated token program, which creates a customer's USDC account.
 4. **Payout condition sets.** `PRIVY_TILL_PAYOUT_CONDITION_SET_IDS` must name the `solana` set as well as `base`, for example `base=<id>,solana=<id>`. Without it Solana till payouts stay held.
 5. **Fund the Solana till** with USDC through its float rule (section 6, step 6) and with SOL by hand. Keep enough SOL for fees plus one `SOLANA_CUSTOMER_SOL_FLOAT_LAMPORTS` for every customer you expect to fund before the next top-up.
 6. **Settings:**
-   - `SOLANA_VENUE_PROGRAMS_JUPITER`, `SOLANA_VENUE_PROGRAMS_PHOENIX` and `SOLANA_VENUE_PROGRAMS_WORLD`: the programs each venue's transactions may call, comma-separated. Check the defaults against each venue's current program ids;
+   - `SOLANA_VENUE_PROGRAMS_JUPITER`, `SOLANA_VENUE_PROGRAMS_PHOENIX`, `SOLANA_VENUE_PROGRAMS_WORLD` and `SOLANA_VENUE_PROGRAMS_JUPITER_PM`: the programs each venue's transactions may call, comma-separated. Check the defaults against each venue's current program ids;
+   - `SOLANA_VENUE_COSIGNERS_JUPITER_PM` (Jupiter's authority, `AJooF3xRkSx1PUC5Y9dNZHy9LMHcx5xKhPxj4iW4jepf`) and `SOLANA_VENUE_COSIGNERS_WORLD` (World's Lander key; no default, and empty lets no co-signer through, so every World order that carries the Lander is refused until its key is listed): the venue's own signers a prediction order may carry. Their signatures are kept, and the customer signs only its own slot. Pin the Lander key once World publishes it, and set routing's `WORLD_LANDER_SIGNERS` to the same key;
+   - `VENDORING_URL` (vendoring's internal address), `VENDORING_AUDIENCE` (`ultrafinance-vendoring-service`), `VENDORING_VENUE_CACHE_TTL` (5s) and `VENDORING_TIMEOUT` (5s), with `AUTH_SIGNING_KEY` / `AUTH_SIGNING_KEY_ID`: before a World or `jupiter_pm` buy is signed the wallet reads the business's prediction venue switches from vendoring; unset or unreachable refuses every prediction buy with `503 prediction_venues_unavailable`. Sells (`notional_usdc` 0) are signed with the venue on or off and never read the switches, so customers can always exit;
    - `SOLANA_CUSTOMER_SOL_FLOAT_LAMPORTS` (10000000, which is 0.01 SOL);
    - `TRADE_MAX_ORDER_USDC` (100000): the most USDC one opening order may move, on every venue;
    - `TRADE_MAX_DAILY_TURNOVER_USDC` (1000000): the most USDC a customer's signed opening orders may move in 24 hours, on every venue together. Each order is checked, signed and recorded under a lock per customer, so orders sent at the same moment never pass it together; an order that cannot get the lock within a few seconds answers `429 rate_limited` with `Retry-After: 1`;
@@ -234,7 +239,7 @@ Customers trade Jupiter (spot), Phoenix (perps) and World (predictions) from one
 
 ## 11. Checks still owed on testnet, before mainnet
 
-Run `cmd/walletsmoke` end to end on testnet, then confirm each of these by hand. The package docs mark each one as open.
+Run `cmd/walletsmoke` end to end on testnet, then confirm each of these by hand. The ones that shape the code (the activation fee, Phoenix collateral decimals) are marked open in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
 
 1. **Hyperliquid activation fee:** who pays the 1 USDC (the sender or the received amount)? Adjust the `activation_fee` booking in `internal/allocation` to match.
 2. **The shape of usdSend in Hyperliquid's ledger updates:** field names, and whether the nonce is present. The reader matches our sends by `hl:<sender>:<nonce>` and falls back to the hash.
@@ -411,11 +416,15 @@ Every variable in the root `.env.example`, by provider, with the name docker com
 | `ROUTING_WALLET_URL` | routing (`WALLET_URL`) | b | `https://<wallet>`; empty makes Hyperliquid and Solana writes answer 503. |
 | `ROUTING_WALLET_TIMEOUT` / `_RETRIES` / `_RETRY_BACKOFF` | routing | c | `10s` / `2` / `200ms`; timeout × (retries + 1) under `WRITE_TIMEOUT`. |
 | `WALLET_AUTH_AUDIENCE` | wallet; routing (`WALLET_AUDIENCE`) | c | `ultrafinance-wallet-service`; the same on both sides. |
-| `WALLET_AUTH_SERVICE_ISSUERS` | wallet | b | `ultrafinance-routing-service=https://<routing>/.well-known/jwks.json`; without it routing's signing calls get 401. |
+| `WALLET_AUTH_SERVICE_ISSUERS` | wallet | b | `ultrafinance-routing-service=https://<routing>/.well-known/jwks.json,ultrafinance-vendoring-service=https://<vendoring>/.well-known/jwks.json`; without routing its signing calls get 401, without vendoring the console's payouts, referral rewards and treasury pages do. |
+| `WALLET_AUTH_SIGNING_KEY` / `_KEY_ID` | wallet | a | ML-DSA-65 key (`go run github.com/EntrypointLabs/ultrafinance-kit/cmd/authkey ultrafinance-wallet-service`) and a production kid, set together. Required once `VENDORING_URL` is set; served at the wallet's `/.well-known/jwks.json`. Secret. |
+| `WALLET_VENDORING_URL` | wallet (`VENDORING_URL`) | b | `https://<vendoring>`; empty refuses every World and Jupiter prediction order. Vendoring must list `ultrafinance-wallet-service=https://<wallet>/.well-known/jwks.json` in its `AUTH_SERVICE_ISSUERS` and grant the wallet `vendoring:read`. |
+| `WALLET_VENDORING_AUDIENCE` / `_VENUE_CACHE_TTL` / `_TIMEOUT` | wallet | c | `ultrafinance-vendoring-service` (vendoring's `AUTH_AUDIENCE`) / `5s` / `5s`. |
+| `WALLET_VENDORING_ISSUER` | wallet (`VENDORING_ISSUER`) | c | `ultrafinance-vendoring-service`, vendoring's `SERVICE_NAME`. The only issuer allowed on the console's `/internal/v1/apps/{app_id}/` payout, referral-reward and treasury routes. |
 | `VENDORING_AUTH_SIGNING_KEY` / `_KEY_ID` | vendoring | a | ML-DSA-65 key and production kid; release requires `ROUTING_URL`, which requires them. Served at vendoring's `/.well-known/jwks.json`. Secret. |
-| `VENDORING_AUTH_AUDIENCE` / `_SERVICE_ISSUERS` | vendoring | c | `ultrafinance-vendoring-service` / empty (no service calls vendoring today). |
+| `VENDORING_AUTH_AUDIENCE` / `_SERVICE_ISSUERS` | vendoring | b | `ultrafinance-vendoring-service` / `ultrafinance-wallet-service=https://<wallet>/.well-known/jwks.json`, so the wallet can read prediction venue switches. |
 
-The wallet signs no service tokens. In production: routing holds its signing key and trusts vendoring's JWKS; vendoring holds its signing key; the wallet trusts routing's JWKS.
+In production: routing holds its signing key and trusts vendoring's JWKS; vendoring holds its signing key and trusts the wallet's; the wallet holds its signing key and trusts routing's and vendoring's JWKS.
 
 ### Secrets inside the business services
 

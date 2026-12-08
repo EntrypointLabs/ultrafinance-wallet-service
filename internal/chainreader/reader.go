@@ -1,9 +1,7 @@
-// One reader per chain. Scan does one pass under a per-chain advisory lock, so only one replica reads a chain at a
-// time: check for a reorg, read the next batch and move the cursor in one transaction, then confirm rows buried deep
-// enough, each in its own transaction with the Handler called inside it. A row that fails to confirm waits in
-// work_backoff and staff hear once, so it never stops the rows behind it. A transfer between two of our addresses
-// that no leg explains is marked internal and sent to staff, never to the Handler.
-
+// Package chainreader runs one reader per chain. Scan does one pass under a per-chain advisory lock: check for a reorg,
+// read the next batch and move the cursor in one transaction, then confirm buried rows one transaction each, calling
+// the Handler inside it. A failing row waits in work_backoff and staff hear once; an unexplained transfer between our
+// addresses is marked internal.
 package chainreader
 
 import (

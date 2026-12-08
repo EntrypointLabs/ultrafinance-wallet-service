@@ -1,10 +1,7 @@
-// The code check every HyperCore till action passes before Privy signs it. Privy pins where the till's usdSend and
-// CCTP withdrawals may go but cannot cap their amounts, which are decimal strings, so this check holds the HyperCore
-// till to the same per-transfer and 24-hour caps as the Base and Solana tills: only those two actions, only for a
-// movement leaving the till, paid to that movement's destination, for exactly its amount, with the gate rerun under the till's cap lock.
-// A CCTP withdrawal must also name, as destinationChainId, the CCTP domain of the chain the movement recorded when it
-// was created (movement.destination_chain_id); a movement with no chain recorded is refused, since the same EVM
-// address exists on every EVM chain and the recipient alone does not pin where the money lands.
+// The code check every HyperCore till action passes before Privy signs it. Privy pins recipients but cannot cap decimal
+// amounts, so only usdSend and CCTP withdrawals are allowed, for a movement leaving the till, to its destination and for
+// exactly its amount, with the gate rerun under the cap lock. A withdrawal must name the CCTP domain of the movement's
+// recorded destination chain, since an EVM address alone does not pin the chain.
 
 package signing
 

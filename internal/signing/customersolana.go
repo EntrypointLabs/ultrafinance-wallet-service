@@ -1,10 +1,7 @@
-// Signs a customer's Jupiter, Phoenix and World transactions with their own Privy Solana wallet, for the routing service
-// at POST /internal/v1/apps/:app_id/customers/:id/solana/sign. The customer must pay the fee and be the only signer,
-// every program must be on the venue's list, no SOL or token may leave the customer outside a venue program, and the
-// order must pass the business's rules (tradelimits.go), its daily turnover checked, signed and recorded under the
-// customer's turnover lock. The intent is keyed by the message's SHA-256, so a replay gets
-// the stored signature; a request id already used for another message is refused. phoenixsolana.go holds Phoenix's
-// two exceptions: a withdrawal's one Ember approval and a registration co-signed by Phoenix's onboarder.
+// Signs a customer's Jupiter, Phoenix, World and Jupiter prediction transactions with their own Privy Solana wallet for
+// routing. The customer pays the fee and signs only its own slot; other signers must be the venue's, and their signatures
+// are kept. Programs are on the venue's list, nothing leaves outside a venue program, the order passes tradelimits.go,
+// and the intent is keyed by the message's SHA-256. phoenixsolana.go holds Phoenix's exceptions.
 
 package signing
 
@@ -37,14 +34,16 @@ import (
 
 // These are the Solana venues, the intent's operation, the compute budget price instruction, refusal codes and the intent key prefix.
 const (
-	venueJupiter         = "jupiter"
-	venuePhoenix         = "phoenix"
-	venueWorld           = "world"
-	opSignSolanaTrade    = "sign_solana_trade"
-	computeUnitPriceIx   = 3
-	CodeSolanaTxRefused  = "solana_tx_refused"
-	CodeRequestIDReused  = "request_id_reused"
-	solanaTradeKeyPrefix = "sol_tx_"
+	venueJupiter                    = "jupiter"
+	venuePhoenix                    = "phoenix"
+	venueWorld                      = "world"
+	venueJupiterPM                  = "jupiter_pm"
+	opSignSolanaTrade               = "sign_solana_trade"
+	computeUnitPriceIx              = 3
+	CodeSolanaTxRefused             = "solana_tx_refused"
+	CodeRequestIDReused             = "request_id_reused"
+	CodePredictionVenuesUnavailable = "prediction_venues_unavailable"
+	solanaTradeKeyPrefix            = "sol_tx_"
 )
 
 var ErrSolanaTxRefused = errors.New("signing: the Solana transaction breaks the venue's signing rules")
@@ -56,12 +55,12 @@ var ErrSolanaBadSignature = errors.New("signing: Privy's Solana signature does n
 // solanaCommonPrograms are the programs a transaction on any Solana venue may call: compute budget, both token programs and associated token accounts.
 var solanaCommonPrograms = []sol.PublicKey{sol.ComputeBudget, sol.TokenProgramID, sol.Token2022ProgramID, sol.SPLAssociatedTokenAccountProgramID}
 
-// SolanaVenues holds each venue's extra allowed programs, the highest compute unit price, in micro-lamports, and
-// Phoenix's onboarder, the one extra signer a Phoenix registration may carry (zero for none).
+// SolanaVenues holds each venue's programs, the compute unit price cap, Phoenix's onboarder and each venue's pinned co-signers.
 type SolanaVenues struct {
 	Programs            map[string][]sol.PublicKey
 	MaxComputeUnitPrice uint64
 	Onboarder           sol.PublicKey
+	CoSigners           map[string][]sol.PublicKey
 }
 
 // SolanaSignRequest is one Solana venue transaction to sign for a business's customer, with what routing says about
@@ -172,7 +171,7 @@ func (s *SolanaTradeSigner) check(ctx context.Context, req SolanaSignRequest) (*
 	if req.Collateral != nil && (req.Order.Venue != venuePhoenix || req.Order.Market != "" || req.Order.NotionalUSDC != nil || req.Order.Leverage != nil) {
 		return nil, nil, solanaVenueAccount{}, fmt.Errorf("%w: only a Phoenix transaction that is not an order may carry a collateral move", ErrSolanaTxRefused)
 	}
-	rules := venueRules{venue: req.Order.Venue, onboarder: s.venues.Onboarder, collateral: req.Collateral}
+	rules := venueRules{venue: req.Order.Venue, onboarder: s.venues.Onboarder, collateral: req.Collateral, coSigners: s.venues.CoSigners[req.Order.Venue]}
 	tx, message, err := checkVenueTransaction(req.Transaction, account, append(slices.Clone(solanaCommonPrograms), allowed...), s.venues.MaxComputeUnitPrice, rules)
 	if err != nil {
 		return nil, nil, solanaVenueAccount{}, err
@@ -224,7 +223,6 @@ func (s *SolanaTradeSigner) sign(ctx context.Context, in providercall.Intent, tx
 		if err != nil {
 			return SolanaSignature{}, fmt.Errorf("signing: stored Solana signature: %w", err)
 		}
-		tx.Signatures = make([]sol.Signature, tx.Message.Header.NumRequiredSignatures)
 		tx.Signatures[0] = sig
 		return solanaResult(tx)
 	}
@@ -242,7 +240,8 @@ func (s *SolanaTradeSigner) sign(ctx context.Context, in providercall.Intent, tx
 	if err := providercall.MarkSucceeded(ctx, s.db, row, done.Signatures[0].String()); err != nil {
 		return SolanaSignature{}, err
 	}
-	return solanaResult(done)
+	tx.Signatures[0] = done.Signatures[0]
+	return solanaResult(tx)
 }
 
 // solanaResult encodes a signed transaction and names its signature.
@@ -279,8 +278,8 @@ func solanaInstructions(unsigned []byte, refusal error) (*sol.Transaction, []sol
 	return tx, programs, nil
 }
 
-// checkVenueTransaction refuses a venue transaction the account does not pay for and sign alone, or that breaks the
-// program or token rules; Phoenix's onboarder may co-sign a registration, and a withdrawal may carry its one approval.
+// checkVenueTransaction refuses a venue transaction the account does not pay for, that names a signer the venue does
+// not add, or that breaks the program or token rules; co-signatures given are checked and kept, and a withdrawal may carry its one approval.
 func checkVenueTransaction(unsigned []byte, account sol.PublicKey, allowed []sol.PublicKey, maxPrice uint64, rules venueRules) (*sol.Transaction, []byte, error) {
 	tx, programs, err := solanaInstructions(unsigned, ErrSolanaTxRefused)
 	if err != nil {
@@ -294,14 +293,22 @@ func checkVenueTransaction(unsigned []byte, account sol.PublicKey, allowed []sol
 		return nil, nil, fmt.Errorf("%w: the fee payer must be the customer's account %s", ErrSolanaTxRefused, account)
 	}
 	signers := int(msg.Header.NumRequiredSignatures)
+	if signers < 1 || signers > len(msg.AccountKeys) {
+		return nil, nil, fmt.Errorf("%w: the transaction has a malformed signer header", ErrSolanaTxRefused)
+	}
 	coSigned := rules.coSigned(msg)
-	if signers != 1 && !coSigned {
-		return nil, nil, fmt.Errorf("%w: the customer's account must be the only signer, the transaction needs %d", ErrSolanaTxRefused, signers)
+	if !coSigned {
+		if err := rules.checkCoSigners(msg); err != nil {
+			return nil, nil, err
+		}
 	}
-	if len(tx.Signatures) > signers || slices.ContainsFunc(tx.Signatures, func(s sol.Signature) bool { return !s.IsZero() }) {
-		return nil, nil, fmt.Errorf("%w: the transaction must come unsigned", ErrSolanaTxRefused)
+	message, err := msg.MarshalBinary()
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrSolanaTxRefused, err)
 	}
-	tx.Signatures = make([]sol.Signature, signers)
+	if err := keepCoSignatures(tx, message); err != nil {
+		return nil, nil, err
+	}
 	if coSigned {
 		if err := checkRegistration(msg, programs, account, rules.onboarder); err != nil {
 			return nil, nil, err
@@ -322,11 +329,26 @@ func checkVenueTransaction(unsigned []byte, account sol.PublicKey, allowed []sol
 			return nil, nil, err
 		}
 	}
-	message, err := msg.MarshalBinary()
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrSolanaTxRefused, err)
-	}
 	return tx, message, nil
+}
+
+// keepCoSignatures refuses a filled customer slot, extra signatures or a co-signature that does not verify, and pads the rest with empty slots.
+func keepCoSignatures(tx *sol.Transaction, message []byte) error {
+	signers := int(tx.Message.Header.NumRequiredSignatures)
+	if len(tx.Signatures) > signers {
+		return fmt.Errorf("%w: the transaction carries %d signatures for %d signers", ErrSolanaTxRefused, len(tx.Signatures), signers)
+	}
+	for i, sig := range tx.Signatures {
+		switch {
+		case sig.IsZero():
+		case i == 0:
+			return fmt.Errorf("%w: the customer's signature slot must come empty", ErrSolanaTxRefused)
+		case !sig.Verify(tx.Message.AccountKeys[i], message):
+			return fmt.Errorf("%w: the signature of %s does not verify", ErrSolanaTxRefused, tx.Message.AccountKeys[i])
+		}
+	}
+	tx.Signatures = append(tx.Signatures, make([]sol.Signature, signers-len(tx.Signatures))...)
+	return nil
 }
 
 // checkVenueInstruction refuses a compute unit price above the cap and any token instruction the customer signs.
@@ -362,7 +384,7 @@ type SolanaCollateralBody struct {
 // SolanaSignBody is the request: venue, account, base64 unsigned transaction, request id, the order's market, USDC
 // spent, leverage and reduce-only flag, or a Phoenix collateral move.
 type SolanaSignBody struct {
-	Venue        string                `json:"venue" binding:"required,oneof=jupiter phoenix world"`
+	Venue        string                `json:"venue" binding:"required,oneof=jupiter phoenix world jupiter_pm"`
 	Account      string                `json:"account" binding:"required,max=64"`
 	Transaction  string                `json:"transaction" binding:"required"`
 	RequestID    string                `json:"request_id" binding:"required,max=255"`
@@ -397,7 +419,7 @@ func SolanaModule(signer *SolanaTradeSigner) httpapi.Module {
 // sign has the customer's Solana wallet sign one venue transaction.
 //
 // @Summary  Sign a customer's Solana venue transaction
-// @Description Signs a Jupiter, Phoenix or World transaction with the customer's own wallet. The customer's account must pay the fee and be the only signer, every program must be compute budget, a token program, associated token or one of the venue's, and no token instruction outside a venue program may be signed by the customer. A Jupiter or World order must name its market and notional_usdc; a Phoenix order its market and leverage, and unless reduce_only the notional_usdc it moves, which counts against the order and daily turnover caps; a Phoenix transaction with neither is a cancel or collateral move. The same message replays the same signature; the same request_id with another message is refused. A Phoenix withdrawal names collateral {kind: withdraw, amount in base units}: its one SPL approval, to the Ember state from the customer's own canonical-token account that its Ember withdraw converts, must be for exactly that amount. A Phoenix registration may carry Phoenix's onboarder (PHOENIX_ONBOARDER) as a second signer when it only registers the customer's own trader account and has the onboarder grant it capabilities; the customer signs first and the onboarder's signature is left empty.
+// @Description Signs a Jupiter, Phoenix, World or Jupiter prediction (jupiter_pm) transaction with the customer's own wallet. The customer's account must pay the fee and is the only signer, except that a World or jupiter_pm order may name one of the venue's pinned co-signers (SOLANA_VENUE_COSIGNERS_WORLD, empty by default so World orders carrying World's Lander are refused until it is pinned; SOLANA_VENUE_COSIGNERS_JUPITER_PM, Jupiter's authority by default): the customer signs only its own slot, a co-signature already on the transaction must verify and is kept, and an empty co-signer slot is left for the venue (World's Lander) to fill. A World or jupiter_pm buy (an order with a positive notional_usdc) is refused unless the business has switched that prediction venue on in the vendoring console, and answers 503 prediction_venues_unavailable when the switches cannot be read; a sell (notional_usdc 0) is signed whether the venue is on or off, so customers can exit positions, and never reads the switches. Otherwise every program must be compute budget, a token program, associated token or one of the venue's, and no token instruction outside a venue program may be signed by the customer. A Jupiter, World or jupiter_pm order must name its market and notional_usdc; a Phoenix order its market and leverage, and unless reduce_only the notional_usdc it moves, which counts against the order and daily turnover caps; a Phoenix transaction with neither is a cancel or collateral move. The same message replays the same signature; the same request_id with another message is refused. A Phoenix withdrawal names collateral {kind: withdraw, amount in base units}: its one SPL approval, to the Ember state from the customer's own canonical-token account that its Ember withdraw converts, must be for exactly that amount. A Phoenix registration may carry Phoenix's onboarder (PHOENIX_ONBOARDER) as a second signer when it only registers the customer's own trader account and has the onboarder grant it capabilities; the customer signs first and the onboarder's signature is left empty.
 // @Tags     internal
 // @Accept   json
 // @Produce  json
@@ -412,7 +434,7 @@ func SolanaModule(signer *SolanaTradeSigner) httpapi.Module {
 // @Failure  422 {object} httperror.Response "solana_tx_refused: the transaction breaks the venue's rules; trade_refused: the order is outside the business's trading rules"
 // @Failure  423 {object} httperror.Response "Business paused, customer not active, or the account has an open reconciliation mismatch"
 // @Failure  429 {object} httperror.Response "The business is signing too quickly, or another order for this customer is being signed; see Retry-After"
-// @Failure  503 {object} httperror.Response "The shared signing rate store is down (code unavailable); nothing was signed"
+// @Failure  503 {object} httperror.Response "The shared signing rate store is down (code unavailable), or the business's prediction venue switches cannot be read from vendoring (code prediction_venues_unavailable); nothing was signed"
 // @Security ServiceAuth
 // @Router   /internal/v1/apps/{app_id}/customers/{id}/solana/sign [post]
 func (h solanaHandler) sign(c *gin.Context) {

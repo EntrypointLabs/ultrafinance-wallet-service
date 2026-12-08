@@ -1,8 +1,6 @@
-// Runs fiat events against a real Postgres as the app role: a completed deposit is stored once and credited
-// once when its USDC reaches the reserve, a returned deposit takes the money back (the rest owed as a
-// receivable), the webhook refuses an unknown provider or a bad signature, and five replicas applying the same
-// event or credit at once store, audit and post it once. The ledger nets to zero after. A provider's final refusal
-// is told apart from an unknown outcome, even when wrapped.
+// Runs fiat events as the app role on a real Postgres: a completed deposit is stored and credited once, a returned one
+// takes the money back (any rest as a receivable), the webhook refuses unknown providers and bad signatures, five
+// replicas apply each event once, and a provider's final refusal is told apart from an unknown outcome, even wrapped.
 
 package fiat
 

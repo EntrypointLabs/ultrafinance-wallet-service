@@ -1,9 +1,7 @@
-// Runs reconciliation against a real database as uf_reconciler: a funded till whose chain balance matches is
-// recorded ok, one that does not is recorded as a mismatch, paused and reported to staff, a wallet with a
-// movement in flight is skipped, a chain's own reader wins over its family's, replicas running at once give one
-// run, a bad scope is refused, the builder wallet's unclaimed fees count as part of its balance, and a Solana
-// wallet shared by two venues is compared once, with its tokens at cost, and a Phoenix holding whose funding
-// settlement booked matches Phoenix's settled collateral.
+// Runs reconciliation as uf_reconciler on a real database: matching balances are ok, a mismatch pauses and alerts, a
+// wallet with a movement in flight is skipped, replicas give one run, a bad scope is refused, the builder's unclaimed
+// fees count, a Solana wallet shared by two venues is compared once with tokens at cost, and a Phoenix holding matches
+// Phoenix's settled collateral.
 
 package reconcile_test
 

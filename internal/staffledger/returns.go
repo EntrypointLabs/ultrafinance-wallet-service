@@ -1,8 +1,7 @@
-// Posts returns of unattributed funds once their movement has completed. The executor completes the movement on a
-// uf_app connection, which may not post this staff-only kind, so PostReturns finds completed returns with no
-// ledger transaction yet and posts each through PostReturn on uf_platform, naming the staff member who asked.
-// The ledger key comes from the transfer id, so replicas racing on one return post it once. A return that fails
-// to post waits out a doubling delay in work_backoff, so it never holds up the returns behind it.
+// Posts returns of unattributed funds once their movement has completed. The executor runs as uf_app, which may not post
+// this staff-only kind, so PostReturns posts each completed return on uf_platform, naming the staff member who asked.
+// The key comes from the transfer id so racing replicas post once, and a return that fails to post waits in
+// work_backoff without holding up the rest.
 
 package staffledger
 

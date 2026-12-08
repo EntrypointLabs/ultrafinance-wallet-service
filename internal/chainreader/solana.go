@@ -1,8 +1,6 @@
-// Reads Solana through pkg/solana. SPL tokens move between token accounts, not wallets, so for every wallet
-// address we watch and every mint we know, the reader lists the transactions of that wallet's associated token
-// account and keeps the transfers whose sending or receiving owner is one of ours. Only known mints are seen;
-// a token we have no asset row for never reaches the associated accounts we look at. Owners are base58 and
-// case sensitive, so they are kept as they are.
+// Reads Solana through pkg/solana. SPL tokens move between token accounts, so for every watched wallet and known mint
+// the reader lists the transactions of the wallet's associated token account and keeps transfers whose sending or
+// receiving owner is ours. Tokens with no asset row are never seen. Owners are base58 and case sensitive, kept as is.
 
 package chainreader
 

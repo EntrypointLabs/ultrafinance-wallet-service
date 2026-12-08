@@ -1,7 +1,6 @@
-// Builds the wallet's Hyperliquid client on top of the routing service's client, and posts
-// JSON bodies to Hyperliquid's /info and /exchange endpoints, telling apart failures that
-// happened before the request was sent from those whose outcome is unknown.
-
+// Package hyperliquid builds the wallet's Hyperliquid client on the routing service's, and posts JSON bodies to
+// Hyperliquid's /info and /exchange endpoints, telling failures before the request was sent from those whose outcome is
+// unknown.
 package hyperliquid
 
 import (

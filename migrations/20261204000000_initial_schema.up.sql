@@ -1009,7 +1009,7 @@ create table solana_sign_request (
   app_id       int not null,
   customer_id  uuid not null,
   request_id   text not null check (length(request_id) between 1 and 255),
-  venue        text not null check (venue in ('jupiter','phoenix','world')),
+  venue        text not null check (venue in ('jupiter','phoenix','world','jupiter_pm')),
   message_hash bytea not null check (length(message_hash) = 32),
   created_at   timestamptz not null default now(),
   primary key (app_id, customer_id, request_id),

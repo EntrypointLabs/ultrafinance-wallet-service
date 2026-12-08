@@ -1,7 +1,6 @@
-// The float worker: one pass over every till_float_rule, deciding for each till whether it needs a refill and
-// creating that refill movement. It also holds the alert types and the readers that ask Safe and Squads how much
-// of a spending limit is left.
-
+// Package float is the float worker: one pass over every till_float_rule, deciding for each till whether it needs a
+// refill and creating that refill movement. It also holds the alert types and the readers that ask Safe and Squads how
+// much of a spending limit is left.
 package float
 
 import (

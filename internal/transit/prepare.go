@@ -1,8 +1,7 @@
-// Legs that cannot be signed. Each failure to build or sign a claimed leg puts it back to pending and counts it.
-// Once a leg has failed PrepareTries times and is older than PrepareGiveUpAfter, the executor stops: an EVM leg's
-// nonce is filled with a zero-value self-transfer through the signer so the wallet's later legs can land, staff
-// are told, and the leg fails with its movement. A mint after a burn is never failed, since the coins are already
-// burned; it is dropped instead, so a fresh attempt with a new nonce follows.
+// Legs that cannot be signed. Each failure puts a claimed leg back to pending and counts it. After PrepareTries failures
+// and PrepareGiveUpAfter, an EVM leg's nonce is filled with a zero-value self-transfer so later legs can land, staff are
+// told, and the leg fails with its movement. A mint after a burn is never failed, since the coins are burned; it is
+// dropped so a fresh attempt follows.
 
 package transit
 

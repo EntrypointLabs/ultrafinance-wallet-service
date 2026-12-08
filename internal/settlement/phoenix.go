@@ -1,8 +1,7 @@
-// Phoenix perp trades, posted like Hyperliquid fills: realised pnl is trade_settlement and the fee venue_fee, on the customer's
-// Phoenix account (its collateral), keyed by Phoenix's fill id or the trade's signature. USDC deposits and withdrawals of that
-// collateral are venue_transfer (ledger.PostVenueCollateral), and each settled funding payment is trade_settlement, keyed by its
-// market, subaccount and time. PhoenixAPI reads the trade, collateral and funding histories newest first, page by page, back to
-// the cursor; Balance reads a trader's settled collateral for reconciliation.
+// Phoenix perp trades, posted like Hyperliquid fills: realised pnl as trade_settlement and the fee as venue_fee on the
+// customer's Phoenix collateral. Collateral deposits and withdrawals are venue_transfer and settled funding payments
+// trade_settlement, keyed by market, subaccount and time. PhoenixAPI reads the histories newest first back to the
+// cursor; Balance reads settled collateral for reconciliation.
 
 package settlement
 

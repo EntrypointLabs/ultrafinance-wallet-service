@@ -1,8 +1,7 @@
-// Tills and gas wallets, which are Privy wallets our server signs for. A new one is made with a policy that
-// allows nothing and found again by its external id before Privy is asked a second time, so a retry never makes
-// a second wallet. Applying the real policy makes the wallet active; an EVM till allowed to burn through CCTP is
-// first given its one-time USDC approval of Circle's TokenMessenger. The Base till's policy always carries the
-// rule that lets it pull from the Safe reserve only to itself.
+// Tills and gas wallets, Privy wallets our server signs for. Each is made with a deny-all policy and found again by
+// external id before Privy is asked twice. Applying the real policy makes it active; an EVM till allowed to burn first
+// gets its one-time TokenMessenger approval. The Base till's policy always lets it pull from the Safe reserve only to
+// itself.
 
 package platformsetup
 

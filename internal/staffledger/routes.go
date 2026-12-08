@@ -1,6 +1,6 @@
-// Builds the staff ledger and business statement routes. The caller passes the connections and identity
-// functions: a uf_platform connection for staff postings, a uf_reconciler connection for stamping
-// reconciliation results, the reconciler for on-demand runs, and the mover that sends unattributed funds back.
+// Builds the staff ledger and business statement routes, and the vendoring service's read of one business's treasury.
+// The caller passes the connections and identity functions: a uf_platform connection for staff postings, a uf_reconciler
+// connection for stamping reconciliation results, the reconciler for on-demand runs, and the mover that sends funds back.
 
 package staffledger
 
@@ -37,6 +37,7 @@ func Module(cfg Config) httpapi.Module {
 		r.API.GET("/treasury", apikey.RequireScope(kitkey.ScopeTreasuryRead), h.treasury)
 		r.API.GET("/ledger/transactions", ledger, h.transactions)
 		r.API.GET("/ledger/accounts/:id/entries", ledger, h.entries)
+		r.Internal.GET("/apps/:app_id/treasury", httpapi.RequireVendoringApp(d), h.serviceTreasury)
 
 		admin := httpapi.RequireStaff(d, httpapi.StaffAdmin)
 		risk := httpapi.RequireStaff(d, httpapi.StaffAdmin, httpapi.StaffRisk)

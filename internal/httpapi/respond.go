@@ -1,8 +1,6 @@
-// Helpers every handler shares. NewErrorMapper says which HTTP status each known error becomes, including the
-// ledger's refusals (402 when a balance would go below zero, 409 for a reused key, 423 for a frozen account,
-// 403 for staff-only postings and 422 for anything else it refuses). Bind reads and checks a JSON body, RetryKey reads the required Idempotency-Key header, ParamID reads an id from the URL, and PageOf reads the limit and after query parameters.
-// NewList builds a list reply from one row more than the page size: the extra row is dropped and the id of the
-// last row kept becomes the cursor for the next page.
+// Helpers every handler shares. NewErrorMapper maps known errors to statuses, including the ledger's refusals (402 below
+// zero, 409 reused key, 423 frozen account, 403 staff-only, 422 otherwise). Bind, RetryKey, ParamID and PageOf read
+// requests. NewList builds a list reply from one row more than the page size, using the last kept id as the next cursor.
 
 package httpapi
 

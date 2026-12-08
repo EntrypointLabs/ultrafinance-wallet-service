@@ -1,8 +1,6 @@
-// Client is a thin JSON-RPC wrapper over go-ethereum for one EVM chain.
-// It exposes only what the wallet service needs: chain head and blocks, ERC-20 Transfer logs touching our
-// addresses, balances, fee quotes, gas estimates, raw broadcast and receipts.
-// Every call takes a context and returns big.Int amounts in base units; nothing here holds a key.
-
+// Package evm is a thin JSON-RPC wrapper over go-ethereum for one EVM chain, exposing only what the wallet needs: chain
+// head and blocks, ERC-20 Transfer logs touching our addresses, balances, fee quotes, gas estimates, raw broadcast and
+// receipts. Every call takes a context and returns big.Int base units; nothing here holds a key.
 package evm
 
 import (

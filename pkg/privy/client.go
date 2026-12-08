@@ -1,8 +1,6 @@
-// The HTTP client for Privy. Every call goes through do, which adds basic auth,
-// the privy-app-id and idempotency headers, signs the request with our
-// authorization keys when Privy needs the wallet owner's approval, and turns
+// Package privy is the HTTP client for Privy. Every call goes through do, which adds basic auth, the privy-app-id and
+// idempotency headers, signs the request with our authorization keys when Privy needs the owner's approval, and turns
 // non-2xx answers into APIError values.
-
 package privy
 
 import (

@@ -1,7 +1,6 @@
-// What the business and staff can do with rewards: list and read them, cancel one still in its hold, and mark one
-// released to the business as paid. Both writes check the status they find under a row lock and answer a repeat
-// with the reward as it already is, so retries change nothing.
-
+// Package referral is what the business and staff can do with rewards: list and read them, cancel one still in its
+// hold, and mark one released to the business as paid. Both writes check the status under a row lock and answer a
+// repeat with the reward as it is, so retries change nothing.
 package referral
 
 import (

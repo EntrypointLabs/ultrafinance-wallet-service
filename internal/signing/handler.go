@@ -1,8 +1,7 @@
-// Serves POST /internal/v1/apps/:app_id/customers/:id/hyperliquid/sign for the routing service: it takes one
-// msgpack-packed trading action and its nonce, and returns the customer's signature. The route needs a service
-// token with the hyperliquid:sign scope, which only the routing service is given; the same nonce replays the same
-// signature and refuses a different action. GET .../hyperliquid/accounts/:address finds the customer behind an account,
-// and staff read and set each business's price band and signing rate here too.
+// Serves POST /internal/v1/apps/:app_id/customers/:id/hyperliquid/sign for the routing service, which alone holds the
+// hyperliquid:sign scope: one msgpack-packed action and nonce in, the customer's signature out; the same nonce replays
+// the same signature and refuses a different action. GET .../hyperliquid/accounts/:address finds an account's customer,
+// and staff read and set each business's price band and signing rate here.
 
 package signing
 
@@ -200,6 +199,8 @@ func tradeError(err error) error {
 		return httperror.New(http.StatusUnprocessableEntity, "trade_refused", err.Error()).Wrap(err)
 	case errors.Is(err, ErrMarketDataUnavailable):
 		return httperror.New(http.StatusServiceUnavailable, "market_data_unavailable", err.Error()).Wrap(err)
+	case errors.Is(err, ErrPredictionVenuesUnavailable):
+		return httperror.New(http.StatusServiceUnavailable, CodePredictionVenuesUnavailable, err.Error()).Wrap(err)
 	case errors.Is(err, ErrRateStoreUnavailable):
 		return httperror.New(http.StatusServiceUnavailable, "unavailable", ErrRateStoreUnavailable.Error()).Wrap(err)
 	case errors.As(err, new(RateLimitedError)), errors.Is(err, ErrTurnoverBusy):

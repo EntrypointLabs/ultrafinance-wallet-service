@@ -1,8 +1,7 @@
-// Records failures in work_backoff and filters waiting rows out of a worker's list query. Failed reads how many
-// times the key failed and upserts the next count and wait, plus up to a fifth more at random so replicas spread out;
-// Cleared deletes the key; Ready adds one not-exists condition naming the key prefix and the row's id column.
-// SetMaxWait sets the longest wait once at start-up; it defaults to DefaultMaxWait.
-
+// Package backoff records failures in work_backoff and filters waiting rows out of a worker's list query. Failed
+// upserts the next count and wait, plus up to a fifth more at random so replicas spread out; Cleared deletes the key;
+// Ready adds one not-exists condition on the key prefix and the row's id column. SetMaxWait sets the longest wait once
+// at start-up.
 package backoff
 
 import (

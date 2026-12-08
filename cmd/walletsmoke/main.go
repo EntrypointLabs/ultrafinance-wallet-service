@@ -1,6 +1,5 @@
-// Reads the flags, checks them, and runs every step against the wallet service. Exits 0 when every step
-// passed, 1 when a step failed and 2 when the flags were wrong.
-
+// Package main reads the flags, checks them, and runs every smoke step against the wallet service. It exits 0 when
+// every step passed, 1 when a step failed and 2 when the flags were wrong.
 package main
 
 import (

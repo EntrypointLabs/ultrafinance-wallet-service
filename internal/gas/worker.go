@@ -1,8 +1,6 @@
-// Runs the gas bookkeeping on every replica. Each round books gas_spend for legs that reached the chain and paid a fee,
-// confirmed or reverted, charges business legs not yet charged or waiting (an unpriced one is parked in
-// gas_charge_pending), then retries the waiting legs, leaving any whose coin still has no price. Every post is keyed
-// by the leg id, so replicas racing on one leg post it once. Each pass pages on the leg id, carrying on after its last
-// page and starting over after a short one, so legs it cannot finish never hold up the legs behind them.
+// Runs the gas bookkeeping on every replica. Each round books gas_spend for legs that paid a fee, charges business legs
+// not yet charged (parking unpriced ones in gas_charge_pending), then retries the waiting legs. Posts are keyed by the
+// leg id so racing replicas post once, and passes page on the leg id so legs it cannot finish never block the rest.
 
 package gas
 

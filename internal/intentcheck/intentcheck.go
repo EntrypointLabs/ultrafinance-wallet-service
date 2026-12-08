@@ -1,8 +1,7 @@
-// Resolves intent rows in provider_call and platform_provider_call that a crash or timeout left open. It never calls
-// a provider or resends anything: it reads the state of the row the intent was for and settles the intent only when
-// that state decides it. Work still in progress is left to its own worker and flagged once it is stuck; anything it
-// cannot decide is marked unknown, and staff are alerted when the intent could move money or change where it goes.
-
+// Package intentcheck resolves intent rows in provider_call and platform_provider_call that a crash or timeout left
+// open. It never calls a provider: it reads the row the intent was for and settles the intent only when that decides
+// it. Work in progress is left to its worker and flagged once stuck; the rest is marked unknown, and staff hear when
+// money could move.
 package intentcheck
 
 import (

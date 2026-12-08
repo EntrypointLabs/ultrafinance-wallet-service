@@ -1,8 +1,6 @@
-// Runs the staff ledger operations against a real database, each from several replicas at once with the same
-// request: an equity contribution, a reserve withdrawal and its reversal, a freeze, an unattributed claim and a
-// reconciliation fix each post once and are audited once. A claim and a return of one transfer never both happen,
-// and a completed return that cannot be posted waits without holding up the others. Then the business statement
-// routes show only the calling app's balances, transactions and entries, paged newest first.
+// Runs the staff ledger operations from several replicas at once against a real database: each posts and audits once,
+// a claim and a return of one transfer never both happen, and a return that cannot be posted waits without blocking
+// the others. The business statement routes show only the calling app's balances, transactions and entries.
 
 package staffledger_test
 

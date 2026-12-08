@@ -1,8 +1,6 @@
-// Gets a customer ready for the Solana venues: one Privy Solana wallet shared by jupiter, phoenix and world, one
-// venue_account row per Solana venue holding that wallet's public key, and the wallet's USDC token account on the
-// Solana till's allowlist so the till may fund it. It runs under the same per-customer lock as EnsureCustomerReady and
-// reuses its steps, so every outside call is written to provider_call first and every row is insert-on-conflict.
-// SOLFloatTopUp is the rule for the SOL a funding sends along so the customer can pay fees and token account rent.
+// Gets a customer ready for the Solana venues: one Privy Solana wallet shared by jupiter, phoenix, world and jupiter_pm, a
+// venue_account row per venue, and the wallet's USDC token account on the Solana till's allowlist, under the same
+// customer lock and steps as EnsureCustomerReady. SOLFloatTopUp is the SOL a funding sends along for fees and rent.
 
 package provisioning
 
@@ -23,16 +21,17 @@ import (
 
 // These are the Solana venues a customer's Solana wallet trades on.
 const (
-	VenueJupiter = "jupiter"
-	VenuePhoenix = "phoenix"
-	VenueWorld   = "world"
+	VenueJupiter   = "jupiter"
+	VenuePhoenix   = "phoenix"
+	VenueWorld     = "world"
+	VenueJupiterPM = "jupiter_pm"
 )
 
 // DefaultSOLFloatLamports is the SOL, in lamports, a customer's Solana wallet is topped up to on each funding: 0.01 SOL.
 const DefaultSOLFloatLamports uint64 = 10_000_000
 
 // SolanaVenues lists every Solana venue; the first Solana funding opens an account on each of them.
-var SolanaVenues = []string{VenueJupiter, VenuePhoenix, VenueWorld}
+var SolanaVenues = []string{VenueJupiter, VenuePhoenix, VenueWorld, VenueJupiterPM}
 
 var ErrUnknownVenue = errors.New("provisioning: unknown venue")
 

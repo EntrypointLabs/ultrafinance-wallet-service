@@ -1,12 +1,7 @@
-// The trading rules a customer's order must pass before the customer's wallet signs it, from the business's setup in
-// the shared database: the product approved and switched on, the market listed by us and enabled by the app (only
-// closing orders on a reduce-only market, nothing on a delisted one), leverage within the lowest of every cap, a
-// Hyperliquid price within the app's band of the mid, each opening order's USDC (size times limit price on Hyperliquid)
-// within the app's order cap, and the customer's signed opening orders over the last 24 hours within the app's daily
-// turnover cap. The turnover check, the Privy signature and its record run under one transaction-scoped advisory lock
-// per customer, so orders checked at the same moment cannot together pass the cap; an order that cannot get the lock
-// in time is refused as busy, and a replay of an order already signed skips the lock.
-// Each app has a signing rate shared by every replica; if that store fails the order is refused, never counted per replica. Per-app band, rate and both caps live in app_trading_limit.
+// The business's trading rules an order must pass before the customer's wallet signs: product on, a prediction buy's
+// venue switched on in vendoring (sells always pass), market listed and enabled, leverage and price within bounds, and
+// each opening order within the order and 24-hour turnover caps. Turnover check, signature and record share one
+// customer lock; the shared signing rate and the venue switches fail closed. Limits live in app_trading_limit.
 
 package signing
 
@@ -67,6 +62,13 @@ var ErrTurnoverBusy = errors.New("signing: another order for this customer is be
 
 var ErrRateStoreUnavailable = errors.New("signing: the shared signing rate store is unavailable; retry shortly")
 
+var ErrPredictionVenuesUnavailable = errors.New("signing: the business's prediction venue switches cannot be read; retry shortly")
+
+// PredictionVenues says whether a business has switched a prediction venue on in the vendoring console.
+type PredictionVenues interface {
+	Enabled(ctx context.Context, appID int, venue string) (bool, error)
+}
+
 // RateLimitedError is a refusal because the app signed too many actions too quickly, with how long to wait.
 type RateLimitedError struct {
 	Wait time.Duration
@@ -121,6 +123,29 @@ type TradeLimits struct {
 	mu       sync.Mutex
 	cached   []hyperliquid.PerpMarket
 	cachedAt time.Time
+
+	predictionVenues PredictionVenues
+}
+
+// WithPredictionVenues sets where the business's prediction venue switches are read; without it every prediction order is refused.
+func (l *TradeLimits) WithPredictionVenues(v PredictionVenues) *TradeLimits {
+	l.predictionVenues = v
+	return l
+}
+
+// predictionVenueOn refuses a prediction buy on a venue the business has not switched on, and fails closed when the switches cannot be read.
+func (l *TradeLimits) predictionVenueOn(ctx context.Context, appID int, venue string) error {
+	if l.predictionVenues == nil {
+		return fmt.Errorf("%w: no vendoring service is configured", ErrPredictionVenuesUnavailable)
+	}
+	on, err := l.predictionVenues.Enabled(ctx, appID, venue)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPredictionVenuesUnavailable, err)
+	}
+	if !on {
+		return fmt.Errorf("%w: %s is switched off for this business", ErrTradeRefused, venue)
+	}
+	return nil
 }
 
 // NewTradeLimits returns the rules checker; rates may be nil to count each replica alone, and zero settings take the defaults.
@@ -628,10 +653,9 @@ type SolanaOrder struct {
 }
 
 // solanaProducts names the product each Solana venue trades.
-var solanaProducts = map[string]string{venueJupiter: productSpot, venuePhoenix: productPerps, venueWorld: productPredictions}
+var solanaProducts = map[string]string{venueJupiter: productSpot, venuePhoenix: productPerps, venueWorld: productPredictions, venueJupiterPM: productPredictions}
 
-// CheckSolana refuses a Solana venue order outside the business's rules; a Phoenix transaction with no market is not
-// an order. The daily turnover is checked under its lock when the transaction is signed.
+// CheckSolana refuses a Solana venue order outside the business's rules, letting a prediction sell (no USDC spent) past the venue switch.
 func (l *TradeLimits) CheckSolana(ctx context.Context, appID int, tier int16, o SolanaOrder) error {
 	product, ok := solanaProducts[o.Venue]
 	if !ok {
@@ -650,13 +674,18 @@ func (l *TradeLimits) CheckSolana(ctx context.Context, appID int, tier int16, o 
 	if err != nil {
 		return err
 	}
-	market, err := l.marketFor(ctx, appID, o.Venue, product, o.Market)
-	if err != nil {
-		return err
-	}
 	opens := !o.ReduceOnly
 	if product != productPerps {
 		opens = o.NotionalUSDC.IsPositive()
+	}
+	if product == productPredictions && opens {
+		if err := l.predictionVenueOn(ctx, appID, o.Venue); err != nil {
+			return err
+		}
+	}
+	market, err := l.marketFor(ctx, appID, o.Venue, product, o.Market)
+	if err != nil {
+		return err
 	}
 	switch {
 	case market.Status == "delisted":

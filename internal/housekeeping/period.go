@@ -1,8 +1,7 @@
-// Accounting periods. Periods opens one (idempotent on its start), and Close moves it from open to closing and, once
-// every account has its snapshot, from closing to closed, under a row lock so replicas take each step once; Periods
-// runs as uf_platform and audits each step. The Snapshotter, as uf_reconciler, first takes the lock every post holds
-// from its period check to its commit, so posts already under way land first, then writes each account's balance from
-// entries dated before the period's end.
+// Accounting periods. Periods opens one (idempotent on its start) and Close moves it open to closing, then closing to
+// closed once every account has its snapshot, under a row lock and audited, as uf_platform. The Snapshotter, as
+// uf_reconciler, first takes the lock every post holds from its period check to its commit, so posts under way land
+// first, then writes each account's balance from entries dated before the period's end.
 
 package housekeeping
 

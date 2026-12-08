@@ -1,7 +1,6 @@
-// The executor's types and the interfaces it needs from the outside: a Chain per chain id that signs, broadcasts
-// and checks steps, an Attestor for Circle's Iris API, and a SigningGate that decides whether a wallet may sign.
-// New wires them together; the executor itself owns every database write.
-
+// Package transit holds the executor's types and what it needs from outside: a Chain per chain id that signs,
+// broadcasts and checks steps, an Attestor for Circle's Iris API, and a SigningGate that decides whether a wallet may
+// sign. New wires them together; the executor itself owns every database write.
 package transit
 
 import (

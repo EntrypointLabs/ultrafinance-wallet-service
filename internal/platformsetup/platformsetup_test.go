@@ -1,8 +1,7 @@
-// Checks platform setup against a real database as the uf_platform role, with fakes for Privy and the Base
-// chain: a Safe reserve is stored once with its predicted address and activates only when the chain holds its
-// exact signers; a till is made in Privy once however often it is retried, and its policy always locks reserve
-// pulls to itself; a spending limit is proposed once and turns active or drifts with what the chain holds; float
-// rules upsert; pausing and resuming change nothing when repeated. The ledger still nets to zero at the end.
+// Checks platform setup as uf_platform with fake Privy and Base: a Safe reserve is stored once and activates only on its
+// exact on-chain signers, a till is made once however often retried and always locks reserve pulls to itself, a
+// spending limit is proposed once and goes active or drifts with the chain, float rules upsert, and repeated pauses and
+// resumes change nothing.
 
 package platformsetup
 

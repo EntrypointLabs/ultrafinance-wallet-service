@@ -1,8 +1,7 @@
-// The worker's Solana path for customer money: fund_customer from the Solana till to the customer's USDC account, with
-// the SOL float topped up in the same transaction, and customer_return of free USDC back to the till's USDC account.
-// A leg is signed before its signature and blockhash height are stored, and only then broadcast; a stored signature is
-// checked, never resent, and a leg whose blockhash expired is dropped for a new attempt. A till-paid leg keeps what its
-// fee payer spent (fees, rent and the float) as its gas fee, which package gas books and charges to the business.
+// The worker's Solana path: fund_customer from the Solana till to the customer's USDC account with the SOL float topped
+// up, and customer_return of free USDC back to the till. A leg's signature and blockhash height are stored before
+// broadcast, a stored signature is checked rather than resent, and an expired one is dropped for a new attempt. A
+// till-paid leg keeps its fees, rent and float as gas for package gas.
 
 package movement
 

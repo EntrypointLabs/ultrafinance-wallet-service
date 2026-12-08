@@ -1,8 +1,7 @@
-// Tests for deposit addresses and customer onboarding against a real Postgres 18 as the uf_app role, with fake
-// Privy, allowlist and signer services. They check that repeats and crashes never make a second wallet, that a
-// lost or replayed Privy answer is retried safely, that refusals stop further calls, that parallel calls and five
-// replicas for one customer end with one wallet, one account per venue and one outside call per thing, on Hyperliquid
-// and on the Solana venues alike, and that the SOL float only tops a wallet up to the configured amount.
+// Tests deposit addresses and customer onboarding as uf_app on Postgres 18 with fake Privy, allowlist and signer:
+// repeats, crashes and replayed Privy answers never make a second wallet, refusals stop further calls, five replicas end
+// with one wallet, one account per venue and one outside call each on Hyperliquid and Solana venues, and the SOL float
+// only tops up to the configured amount.
 
 package provisioning
 
@@ -403,8 +402,8 @@ func TestCustomerSolanaReadyOnce(t *testing.T) {
 	require.Empty(t, f.allow.calls)
 	var accounts []model.VenueAccount
 	require.NoError(t, f.d.Admin.NewSelect().Model(&accounts).Where("customer_id = ?", customer.ID).Order("venue").Scan(ctx))
-	require.Len(t, accounts, 3)
-	for i, venue := range []string{VenueJupiter, VenuePhoenix, VenueWorld} {
+	require.Len(t, accounts, len(SolanaVenues))
+	for i, venue := range []string{VenueJupiter, VenueJupiterPM, VenuePhoenix, VenueWorld} {
 		require.Equal(t, venue, accounts[i].Venue)
 		require.Equal(t, address, accounts[i].AccountAddress)
 	}
@@ -438,12 +437,12 @@ func TestCustomerVenueKeepsHyperliquid(t *testing.T) {
 }
 
 // TestCustomerSolanaReplicasProvisionOnce runs Solana onboarding for every venue from five replicas at once and proves
-// one wallet, three accounts, one Privy create and one allowlist addition.
+// one wallet, one account per venue, one Privy create and one allowlist addition.
 func TestCustomerSolanaReplicasProvisionOnce(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	customer := testdb.Customer(t, f.d.Admin, f.app)
-	errs := make(chan error, 15)
+	errs := make(chan error, 5*len(SolanaVenues))
 	var wg sync.WaitGroup
 	for range 5 {
 		replica := f.replica()
@@ -470,7 +469,7 @@ func TestCustomerSolanaReplicasProvisionOnce(t *testing.T) {
 	require.EqualValues(t, 1, wallets)
 	venues, err := f.d.Admin.NewSelect().Model((*model.VenueAccount)(nil)).Where("customer_id = ?", customer.ID).Count(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, venues)
+	require.EqualValues(t, len(SolanaVenues), venues)
 }
 
 // TestCustomerSolanaRefusals checks a frozen customer gets no Solana wallet and a missing Solana till allowlist stops funding.

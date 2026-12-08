@@ -1,7 +1,6 @@
-// The Gin guard for business API keys: it checks the key through the kit's shared verifier, answers 401 or 403
-// when the key cannot be used, and saves the key and its app on the request for handlers, scope checks and the
-// retry-key store.
-
+// Package apikey is the Gin guard for business API keys: it checks the key through the kit's shared verifier, answers
+// 401 or 403 when the key cannot be used, and saves the key and its app on the request for handlers, scope checks and
+// the retry-key store.
 package apikey
 
 import (

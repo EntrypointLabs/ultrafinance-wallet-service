@@ -1,10 +1,7 @@
-// Sends unattributed coins back to the exact address they came from, always out of the chain's 2-of-3 reserve and
-// never from a hot wallet. A claim and a return of one transfer take the same lock and the transfer row, and each
-// acts only on a transfer still unattributed with nothing claimed, so one transfer is never both credited and sent
-// back. RequestReturn records the staff request and writes the first return movement, keyed by the transfer, in one
-// transaction; a failed return is retried as a new movement keyed by its attempt number once every earlier attempt
-// has failed and its proposal is closed. Coins outside the reserve are swept there first; the return waits until
-// the latest sweep attempt completes, and a failed sweep is tried again as the next attempt of that sweep.
+// Sends unattributed coins back to the exact address they came from, always out of the chain's 2-of-3 reserve. A claim
+// and a return share the transfer's lock and act only on an unclaimed transfer, so it is never both credited and sent
+// back. Each attempt is a movement keyed by transfer and attempt, written only once earlier attempts failed and their
+// proposals closed; coins outside the reserve are swept there first.
 
 package transit
 

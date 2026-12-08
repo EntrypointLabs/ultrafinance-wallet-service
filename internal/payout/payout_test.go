@@ -1,9 +1,6 @@
-// Runs payouts against a real Postgres as the app role: destinations wait 24 hours, holds refuse overdrafts and
-// replay, small payouts leave from the till (signed by the transit executor once Privy allowlists the destination)
-// and large ones go to the reserve, bank payouts settle by webhook, gas is held and given back, and five replicas
-// at once save, hold, queue, allowlist, sign and call each provider once. A bank payout already sent is retried,
-// never failed, whatever happens to its destination, unless the provider refuses it for good, and a payout that
-// keeps failing waits without holding up the others. The ledger nets to zero after.
+// Runs payouts as the app role on a real Postgres: destinations wait 24 hours, holds refuse overdrafts, small payouts
+// leave from the till and large ones via the reserve, bank payouts settle by webhook and are retried unless refused for
+// good, gas is held and returned, five replicas act once, and a failing payout never blocks the others.
 
 package payout
 
@@ -872,7 +869,7 @@ func TestPayoutRoutesNeedSecretKeyAndScope(t *testing.T) {
 	call := func(key kitkey.Row, method, path string) int {
 		r := gin.New()
 		deps := httpapi.Deps{Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}
-		Module(nil, caller)(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key})), Admin: r.Group("/admin/v1")})
+		Module(nil, caller)(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key})), Admin: r.Group("/admin/v1"), Internal: r.Group("/internal/v1")})
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{}`)))
 		return w.Code

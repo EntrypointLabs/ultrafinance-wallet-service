@@ -1,8 +1,7 @@
-// Runs one outside call behind a provider_call intent, under an advisory lock on the intent's key so only one
-// replica makes the call at a time: the intent is written and committed first, a finished intent is not called
-// again, and the outcome is recorded after the caller has saved the result. A Privy answer Privy would replay
-// for the same key is recorded as unknown, so the next attempt sends a fresh key while the lookup by external id
-// stops a second wallet being made.
+// Runs one outside call behind a provider_call intent, under an advisory lock on its key so one replica calls at a
+// time: the intent is committed first, a finished intent is not called again, and the outcome is recorded after the
+// caller saves the result. An answer Privy would replay is recorded as unknown, so the next attempt uses a fresh key
+// while the lookup by external id stops a second wallet.
 
 package provisioning
 

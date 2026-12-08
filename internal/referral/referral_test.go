@@ -1,18 +1,26 @@
-// Runs the referral engine against a real database as uf_app: bonuses and fee shares are recorded once however
-// often and however many replicas run, caps cut and then cancel, review links wait and voided links cancel,
-// auto mode pays from fee revenue then treasury as a funding, a short business waits and is told once, a failed
-// transfer goes back to payable and pays again, and business mode releases, cancels and marks paid.
+// Runs the referral engine against a real database as uf_app: rewards are recorded once however often replicas run,
+// caps cut then cancel, holds end on the database clock, auto mode pays from fee revenue then treasury, a short
+// business waits and is told once, a failed transfer pays again, business mode releases, cancels and marks paid, and the
+// vendoring service does the same for one business through the internal routes.
 
 package referral_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
+	"github.com/EntrypointLabs/ultrafinance-kit/auth"
+	"github.com/EntrypointLabs/ultrafinance-kit/idempotency"
+	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
@@ -20,6 +28,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/allocation"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/config"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/movement"
@@ -428,6 +438,7 @@ func TestFailedTransferPaysAgain(t *testing.T) {
 	e.accrue()
 	e.pay()
 	first := e.rewards()[0]
+	require.NotNil(t, first.MovementID, "the first round pays the reward")
 	m := e.movement(*first.MovementID)
 	completers := referral.Completers(allocation.Completers())
 	e.inTx(func(ctx context.Context, tx bun.Tx) error {
@@ -445,6 +456,20 @@ func TestFailedTransferPaysAgain(t *testing.T) {
 	require.NotEqual(t, *first.MovementID, *paid.MovementID)
 	require.Equal(t, int64(10*usdc), e.balance(e.customerBalance(e.referrer)))
 	testdb.LedgerBalanced(t, e.d)
+}
+
+// TestHoldEndsOnTheDatabaseClock checks a reward's hold is worked out from the database's clock, the same clock the
+// pay worker compares it with, so a service clock running ahead of the database never keeps a due reward waiting.
+func TestHoldEndsOnTheDatabaseClock(t *testing.T) {
+	for _, days := range []int{0, 3} {
+		e := setup(t, 0, rules{"signup_bonus_usd": dec("1"), "hold_days": days})
+		e.accrue()
+		var heldSeconds float64
+		require.NoError(t, e.d.Admin.NewSelect().Table("referral_reward").
+			ColumnExpr("extract(epoch from hold_until - created_at)::float8").
+			Where("app_id = ?", e.app.AppID).Scan(context.Background(), &heldSeconds))
+		require.Equal(t, (time.Duration(days) * 24 * time.Hour).Seconds(), heldSeconds, "hold_days %d", days)
+	}
 }
 
 // TestShortBusinessWaitsAndIsToldOnce checks a reward the business cannot cover becomes payable, waits out its
@@ -512,6 +537,76 @@ func TestBusinessMode(t *testing.T) {
 	rows, err := svc.List(ctx, e.app.AppID, referral.Filter{Status: referral.StatusPaid}, store.Page{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
+}
+
+// TestServiceRoutes checks the vendoring service lists, cancels and marks paid one business's rewards through the
+// internal routes, acting as the system, with each write replayed from its retry key and another business's reward unseen.
+func TestServiceRoutes(t *testing.T) {
+	e := setup(t, 0, rules{"signup_bonus_usd": dec("1"), "payout_mode": "business", "bonus_recipient": "both", "hold_days": 1})
+	e.accrue()
+	got := e.rewards()
+	held, released := got[0], got[1]
+	e.exec("update referral_reward set hold_until = now() where id = ?", released.ID)
+	e.pay()
+
+	gin.SetMode(gin.TestMode)
+	signer, verifier := testdb.ServiceSigner(t, "ultrafinance-vendoring-service")
+	engine := gin.New()
+	deps := httpapi.Deps{DB: e.d.App, Log: zap.NewNop(), Errors: httpapi.NewErrorMapper(), Cfg: config.Config{Vendoring: config.Vendoring{Issuer: "ultrafinance-vendoring-service"}}}
+	retries := idempotency.New(e.d.App.DB, time.Minute, []byte("test-key"), httpapi.ServiceIdempotencyCaller, idempotency.WithNamespace("wallet"))
+	idempotent := middleware.Idempotency(time.Hour, middleware.WithIdempotencyStore(retries))
+	caller := func(c *gin.Context) (movement.Caller, error) {
+		s, ok := httpapi.ServiceCallerFrom(c.Request.Context())
+		if !ok {
+			return movement.Caller{}, auth.ErrUnauthenticated
+		}
+		return movement.Caller{AppID: s.AppID, Actor: audit.Actor{Type: audit.ActorSystem, ID: s.Service}}, nil
+	}
+	internal := engine.Group("/internal/v1", auth.RequireServiceJWT(verifier, "wallet", httpapi.ScopeInternalRead))
+	referral.Module(referral.NewService(e.d.App.DB), caller, idempotent)(deps, httpapi.Routes{API: engine.Group("/v1"), Admin: engine.Group("/admin/v1"), Internal: internal})
+	send := func(method, path, key, body string) *httptest.ResponseRecorder {
+		token, err := signer.ServiceTokenWithScopes("wallet", httpapi.ScopeInternalRead, httpapi.ScopeInternalWrite)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, req)
+		return w
+	}
+	base := "/internal/v1/apps/" + strconv.Itoa(e.app.AppID) + "/referral-rewards"
+
+	w := send(http.MethodGet, base+"?status=pending", "", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var page httpapi.List[referral.Reward]
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	require.Len(t, page.Items, 1)
+	require.Equal(t, held.ID, page.Items[0].ID)
+
+	w = send(http.MethodPost, base+"/"+held.ID.String()+"/cancel", "c-1", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var cancelled referral.Reward
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &cancelled))
+	require.Equal(t, referral.StatusCancelled, cancelled.Status)
+	var by string
+	require.NoError(t, e.d.Admin.NewSelect().Table("referral_reward").Column("cancelled_by").Where("id = ?", held.ID).Scan(context.Background(), &by))
+	require.Equal(t, "ultrafinance-vendoring-service", by, "the service is named as who cancelled")
+	again := send(http.MethodPost, base+"/"+held.ID.String()+"/cancel", "c-1", "")
+	require.JSONEq(t, w.Body.String(), again.Body.String(), "the same retry key replays the answer")
+
+	w = send(http.MethodPost, base+"/"+released.ID.String()+"/paid", "p-1", `{"reference":"bank-9"}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var paid referral.Reward
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &paid))
+	require.Equal(t, referral.StatusPaid, paid.Status)
+	require.Equal(t, "bank-9", *paid.PaidRef)
+	w = send(http.MethodPost, base+"/"+held.ID.String()+"/paid", "p-2", "")
+	require.Equal(t, http.StatusConflict, w.Code, "a cancelled reward was never released")
+
+	other := testdb.App(t, e.d.Admin)
+	w = send(http.MethodPost, "/internal/v1/apps/"+strconv.Itoa(other.AppID)+"/referral-rewards/"+released.ID.String()+"/cancel", "c-2", "")
+	require.Equal(t, http.StatusNotFound, w.Code, "another business's reward")
 }
 
 // TestRewardRowsGuardThemselves checks the database refuses to reopen a cancelled reward or change what one is for.

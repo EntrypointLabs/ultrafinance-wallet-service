@@ -1,8 +1,7 @@
-// Writes the intent row before the service asks an outside provider to create or move something: in 001's
-// provider_call for a business's call, in platform_provider_call for our own. Begin inserts the row with the key that
-// will be sent (or finds the one a crashed run left) and refuses a key reused for a different request; the caller
-// commits, calls the provider with that key, then records the outcome. Lock serialises replicas on one intent.
-
+// Package providercall writes the intent row before the service asks an outside provider to create or move something,
+// in provider_call for a business or platform_provider_call for us. Begin inserts the row with the key to be sent (or
+// finds a crashed run's) and refuses a key reused for another request; the caller commits, calls, then records the
+// outcome.
 package providercall
 
 import (

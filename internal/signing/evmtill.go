@@ -1,8 +1,7 @@
-// The code check every EVM till transaction passes before Privy signs it, the EVM counterpart of the Solana and
-// HyperCore till checks. It decodes the call and allows only what we build for a till: a USDC transfer to the
-// movement's destination, a CCTP burn to the movement's destination till, the one approval of Circle's
-// TokenMessenger, receiving a CCTP mint, a pull from the reserve into the till, and a 0 ETH, no-data send to itself
-// that fills a stuck nonce. Money leaving the till must equal its movement and pass the gate under the cap lock.
+// The code check every EVM till transaction passes before Privy signs it. Only what we build for a till is allowed: a
+// USDC transfer to the movement's destination, a CCTP burn to its destination till, the TokenMessenger approval, a CCTP
+// mint, a reserve pull into the till, and a 0 ETH no-data self-send that fills a stuck nonce. What leaves must equal the
+// movement and pass the gate under the cap lock.
 
 package signing
 

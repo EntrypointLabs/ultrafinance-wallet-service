@@ -1,8 +1,6 @@
-// One Go struct per table of 002 (wallets and ledger), tagged for bun with the table name, the columns and the
-// key columns, plus read-only structs for the 001 tables the wallet service reads. Columns that may be null
-// are pointers, columns with a database default are left out of inserts when zero, money is Amount and JSON
-// columns are raw JSON. The structs hold data only and have no methods.
-
+// Package model has one Go struct per wallet and ledger table, tagged for bun with the table, columns and keys, plus
+// read-only structs for the vendoring tables the wallet reads. Nullable columns are pointers, columns with a database
+// default are left out of inserts when zero, money is Amount and JSON columns are raw JSON. The structs hold data only.
 package model
 
 import (

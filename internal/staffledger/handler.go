@@ -527,6 +527,21 @@ func (h handler) treasury(c *gin.Context) {
 	h.reply(c, http.StatusOK, treasuryReply{Balances: balances}, err)
 }
 
+// serviceTreasury shows one business's balances to another backend service.
+// @Summary Treasury balances of a business (service)
+// @Description For the vendoring console. Same reply as GET /v1/treasury. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Success 200 {object} treasuryReply
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/treasury [get]
+func (h handler) serviceTreasury(c *gin.Context) {
+	h.treasury(c)
+}
+
 // transactions lists the calling business's ledger transactions, newest first.
 // @Summary List ledger transactions
 // @Description The business's ledger transactions, newest first, each with only the entries on the business's own accounts.

@@ -18,7 +18,7 @@ import (
 )
 
 // solanaVenues lists the venues whose accounts are a customer's Solana wallet.
-var solanaVenues = []string{venueJupiter, venuePhoenix, venueWorld}
+var solanaVenues = []string{venueJupiter, venuePhoenix, venueWorld, venueJupiterPM}
 
 // SolanaAccount is the business and customer behind a Solana account, the venues it trades on and the spot fee its swaps carry.
 type SolanaAccount struct {

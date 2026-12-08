@@ -1,8 +1,7 @@
-// CCTP out of HyperCore. The till signs sendToEvmWithData; Hyperliquid hands the USDC to Circle's CoreDepositWallet,
-// which burns it on HyperEVM with the forwarding hook, and the reply names no transaction. So the leg is confirmed by
-// finding that MessageSent: from domain 19 to our domain and recipient, for exactly our amount, sent by the
-// CoreDepositWallet or the USDC system address, within a window from broadcast; the mint is then followed through Iris.
-// A withdrawal not above Circle's quoted forwarding fee is refused before anything is signed.
+// CCTP out of HyperCore. The till signs sendToEvmWithData and Circle's CoreDepositWallet burns on HyperEVM, but the
+// reply names no transaction, so the leg is confirmed by finding that MessageSent (domain 19 to our domain and
+// recipient, our exact amount, from the CoreDepositWallet or USDC system address, near broadcast time); Iris then
+// follows the mint. A withdrawal not above Circle's quoted forwarding fee is refused before signing.
 
 package transit
 
