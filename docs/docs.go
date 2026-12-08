@@ -4090,7 +4090,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. The business's settled trades from from up to to: Hyperliquid and Phoenix fills as the ledger recorded them, and Solana swaps. Gives distinct traders, and trades, traders, business fees and venue fees per product, per venue and per UTC day that had trades. Volume is the USDC traded and is null for a group holding fills, since fills do not record it. Amounts are USDC base units. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "description": "For the vendoring console. The business's settled trades from from up to to: Hyperliquid and Phoenix fills as the ledger recorded them, and Solana swaps. Gives distinct traders, and trades, traders, business fees and venue fees per product, per venue and per UTC day that had trades. Volume is the USDC traded and is null for a group holding a fill settled before fills recorded what they traded. Amounts are USDC base units. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -4346,7 +4346,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves USDC from your treasury to a customer and queues the transfer to their account on the venue. amount is in USDC base units, and venue defaults to hyperliquid. Needs a live secret key with allocations:write and an Idempotency-Key; a replay returns the first response with 200.",
+                "description": "Moves USDC from your treasury to a customer and queues the transfer to their account on the venue. amount is in USDC base units, and venue defaults to hyperliquid. Needs a live secret key with allocations:write and an Idempotency-Key. A replay within 24 hours returns the stored 201 response with the header Idempotent-Replayed: true; after that the same key answers 200 with the same movement.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4384,7 +4384,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "Replay of an earlier request",
+                        "description": "Same key after its stored response expired",
                         "schema": {
                             "$ref": "#/definitions/movement.View"
                         }
@@ -4451,7 +4451,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Moves USDC from a customer back to your treasury. Answers 422 when the amount is not withdrawable or was never allocated. Needs a live secret key with allocations:write and an Idempotency-Key; a replay returns the first response with 200.",
+                "description": "Moves USDC from a customer back to your treasury. Answers 422 when the amount is not withdrawable or was never allocated. Needs a live secret key with allocations:write and an Idempotency-Key. A replay within 24 hours returns the stored 201 response with the header Idempotent-Replayed: true; after that the same key answers 200 with the same movement.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4489,7 +4489,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "Replay of an earlier request",
+                        "description": "Same key after its stored response expired",
                         "schema": {
                             "$ref": "#/definitions/movement.View"
                         }

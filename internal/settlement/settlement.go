@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,6 +104,49 @@ type event struct {
 	builder    model.Amount
 	swap       *swap
 	collateral *collateral
+	fill       *fillTrade
+}
+
+// fillTrade is what a Hyperliquid or Phoenix fill traded: its market, size, price and notional in USDC base units.
+type fillTrade struct {
+	symbol   string
+	size     string
+	price    string
+	notional model.Amount
+}
+
+// venueFill is one settled fill's trade, written once with its posts.
+type venueFill struct {
+	bun.BaseModel `bun:"table:venue_fill,alias:venue_fill"`
+
+	AppID          int          `bun:"app_id,pk"`
+	ExternalRef    string       `bun:"external_ref,pk"`
+	VenueAccountID uuid.UUID    `bun:"venue_account_id"`
+	CustomerID     uuid.UUID    `bun:"customer_id"`
+	Venue          string       `bun:"venue"`
+	Symbol         string       `bun:"symbol"`
+	Size           string       `bun:"size"`
+	Price          string       `bun:"price"`
+	Notional       model.Amount `bun:"notional"`
+	FilledAt       time.Time    `bun:"filled_at"`
+}
+
+// newFillTrade reads a fill's market, unsigned size and price and works out its notional in base units rounded down, or nil when the venue gave none of them.
+func newFillTrade(symbol, size, price string, decimals int16) (*fillTrade, error) {
+	if symbol == "" || size == "" || price == "" {
+		return nil, nil
+	}
+	size = strings.TrimPrefix(size, "-")
+	sz, ok1 := new(big.Rat).SetString(size)
+	px, ok2 := new(big.Rat).SetString(price)
+	if !ok1 || !ok2 || sz.Sign() < 0 || px.Sign() < 0 {
+		return nil, fmt.Errorf("settlement: fill size %q or price %q is not a decimal", size, price)
+	}
+	notional, err := model.ParseUnitsDown(new(big.Rat).Mul(sz, px).FloatString(int(decimals)+1), decimals)
+	if err != nil {
+		return nil, err
+	}
+	return &fillTrade{symbol: symbol, size: size, price: price, notional: notional}, nil
 }
 
 // transferDelta is the part of a non-funding ledger update that says who paid what fee.
@@ -395,7 +439,11 @@ func fillEvent(f hyperliquid.Fill, acc account) (event, error) {
 		}
 	}
 	pnl, fee = foldRebate(pnl, fee)
-	return event{at: f.Time, ref: f.ExternalRef(), pnl: pnl, fee: fee, builder: builder}, nil
+	traded, err := newFillTrade(f.Coin, f.Sz, f.Px, acc.asset.Decimals)
+	if err != nil {
+		return event{}, err
+	}
+	return event{at: f.Time, ref: f.ExternalRef(), pnl: pnl, fee: fee, builder: builder, fill: traded}, nil
 }
 
 // foldRebate adds a negative fee, a maker rebate, to the pnl and leaves no fee.
@@ -435,7 +483,7 @@ func (w *Worker) post(ctx context.Context, acc account, e event) error {
 		return w.postCollateral(ctx, acc, e)
 	}
 	if e.pnl.Sign() == 0 && e.fee.Sign() <= 0 && e.builder.Sign() <= 0 {
-		return nil
+		return w.recordFill(ctx, w.db, acc, e)
 	}
 	var business []ledger.Entry
 	if e.builder.Sign() > 0 {
@@ -451,6 +499,9 @@ func (w *Worker) post(ctx context.Context, acc account, e event) error {
 		}
 	}
 	return w.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := w.recordFill(ctx, tx, acc, e); err != nil {
+			return err
+		}
 		if len(business) > 0 {
 			if err := w.postEntries(ctx, tx, acc, ledger.KindBusinessFee, e, business); err != nil {
 				return err
@@ -470,6 +521,22 @@ func (w *Worker) post(ctx context.Context, acc account, e event) error {
 		}
 		return nil
 	})
+}
+
+// recordFill writes what a fill event traded, once per fill however often it is settled; other events write nothing.
+func (w *Worker) recordFill(ctx context.Context, db bun.IDB, acc account, e event) error {
+	if e.fill == nil {
+		return nil
+	}
+	row := venueFill{
+		AppID: acc.va.AppID, ExternalRef: externalRef(e, acc), VenueAccountID: acc.va.ID, CustomerID: acc.va.CustomerID,
+		Venue: acc.va.Venue, Symbol: e.fill.symbol, Size: e.fill.size, Price: e.fill.price, Notional: e.fill.notional,
+		FilledAt: time.UnixMilli(e.at).UTC(),
+	}
+	if _, err := db.NewInsert().Model(&row).On("conflict (app_id, external_ref) do nothing").Exec(ctx); err != nil {
+		return fmt.Errorf("settlement: record fill: %w", err)
+	}
+	return nil
 }
 
 // postOne posts one kind for an event, keyed by the venue's id for it and the account address; an event dated

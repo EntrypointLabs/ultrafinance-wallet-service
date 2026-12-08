@@ -556,3 +556,51 @@ func TestTradingActivityAndNetworks(t *testing.T) {
 	require.Equal(t, "4999010", networks[0].Held.String())
 	testdb.LedgerBalanced(t, d)
 }
+
+// TestTradingActivityPerpsVolume checks a fill's recorded notional becomes perps volume, and a recorded fill that posted nothing still counts as a trade.
+func TestTradingActivityPerpsVolume(t *testing.T) {
+	ctx := context.Background()
+	d := testdb.New(t)
+	assets := testdb.Seed(t, d.Admin)
+	app := testdb.App(t, d.Admin)
+	customer := testdb.Customer(t, d.Admin, app)
+	statements := staffledger.NewStatements(d.App)
+
+	hl := model.VenueAccount{AppID: app.AppID, CustomerID: customer.ID, Venue: "hyperliquid", AccountAddress: "0x00000000000000000000000000000000000000d5"}
+	insert(t, d, &hl)
+	holding, err := ledger.EnsureAccount(ctx, d.App, ledger.AccountKey{Kind: ledger.AccountVenueHolding, Unit: "USDC", AssetID: &assets.USDCHyperCore, AppID: &app.AppID, VenueAccountID: &hl.ID})
+	require.NoError(t, err)
+	balance, err := ledger.EnsureAccount(ctx, d.App, ledger.AccountKey{Kind: ledger.AccountCustomerBalance, Unit: "USDC", AppID: &app.AppID, CustomerID: &customer.ID})
+	require.NoError(t, err)
+	posted := "hl:fill:1:" + hl.AccountAddress
+	post := func(kind string, debit, credit uuid.UUID, amount int64) {
+		_, err := ledger.Post(ctx, d.App, ledger.PostRequest{
+			Kind: kind, AppID: &app.AppID, CustomerID: &customer.ID, IdempotencyKey: kind + ":" + posted, ExternalRef: posted,
+			Entries: []ledger.Entry{
+				{AccountID: debit, Direction: ledger.Debit, Amount: model.NewAmount(amount)},
+				{AccountID: credit, Direction: ledger.Credit, Amount: model.NewAmount(amount)},
+			},
+		})
+		require.NoError(t, err)
+	}
+	post(ledger.KindTradeSettlement, holding.ID, balance.ID, 5_000)
+	post(ledger.KindVenueFee, balance.ID, holding.ID, 1_000)
+	now := time.Now().UTC()
+	for ref, notional := range map[string]int64{posted: 1_500_000, "hl:fill:2:" + hl.AccountAddress: 500_000} {
+		_, err = d.Admin.NewRaw(`insert into venue_fill (app_id, external_ref, venue_account_id, customer_id, venue, symbol, size, price, notional, filled_at)
+			values (?, ?, ?, ?, 'hyperliquid', 'ETH', 1, 1, ?, ?)`, app.AppID, ref, hl.ID, customer.ID, notional, now).Exec(ctx)
+		require.NoError(t, err)
+	}
+
+	got, err := statements.TradingActivity(ctx, app.AppID, now.Add(-time.Hour), now.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, got.Products, 1)
+	perps := got.Products[0]
+	require.Equal(t, "perps", perps.Product)
+	require.Equal(t, 2, perps.Trades)
+	require.NotNil(t, perps.Volume)
+	require.Equal(t, "2000000", perps.Volume.String())
+	require.Equal(t, "1000", perps.VenueFees.String())
+	require.Len(t, got.Venues, 1)
+	require.Equal(t, "hyperliquid", got.Venues[0].Venue)
+}

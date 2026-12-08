@@ -1,6 +1,7 @@
 // A business's trading activity and its coins per network, read on the app's own connection. Activity comes from
-// what settlement recorded: Hyperliquid and Phoenix fills in the ledger, and Solana swaps in solana_trade. Only swaps
-// record what they traded, so fills carry no volume. Networks sum the app's wallet and venue holdings per chain.
+// what settlement recorded: Hyperliquid and Phoenix fills in the ledger with what they traded in venue_fill, and
+// Solana swaps in solana_trade. Fills settled before venue_fill existed carry no volume. Networks sum the app's
+// wallet and venue holdings per chain.
 
 package staffledger
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
@@ -46,6 +48,15 @@ type fillEntry struct {
 	Direction     string       `bun:"direction"`
 	Amount        model.Amount `bun:"amount"`
 	Venue         *string      `bun:"venue"`
+}
+
+// fillRow is what one settled fill traded, in USDC base units.
+type fillRow struct {
+	ExternalRef string       `bun:"external_ref"`
+	CustomerID  uuid.UUID    `bun:"customer_id"`
+	Venue       string       `bun:"venue"`
+	Notional    model.Amount `bun:"notional"`
+	FilledAt    time.Time    `bun:"filled_at"`
 }
 
 // swapRow is one settled Solana swap and the venue it was recorded on.
@@ -148,7 +159,47 @@ func (s *Statements) fills(ctx context.Context, appID int, from, to time.Time) (
 	if err != nil {
 		return nil, err
 	}
-	return foldFills(rows), nil
+	trades := foldFills(rows)
+	refs := make([]string, 0, len(trades))
+	for _, tr := range trades {
+		refs = append(refs, tr.ref)
+	}
+	var traded []fillRow
+	err = s.db.NewRaw(`
+		SELECT f.external_ref, f.customer_id, f.venue, f.notional, f.filled_at
+		FROM venue_fill AS f
+		WHERE f.app_id = ?
+		  AND ((f.filled_at >= ? AND f.filled_at < ?) OR f.external_ref = ANY(?))
+		ORDER BY f.filled_at`,
+		appID, from, to, pgdialect.Array(refs)).Scan(ctx, &traded)
+	if err != nil {
+		return nil, err
+	}
+	return withVolume(trades, traded, from, to), nil
+}
+
+// withVolume gives each fill the notional venue_fill holds for it, and adds the recorded fills in the window that
+// posted nothing to the ledger, such as a fee-free opening fill, as trades with no fees.
+func withVolume(trades []trade, traded []fillRow, from, to time.Time) []trade {
+	byRef := map[string]fillRow{}
+	for _, f := range traded {
+		byRef[f.ExternalRef] = f
+	}
+	for i := range trades {
+		if f, ok := byRef[trades[i].ref]; ok {
+			volume := f.Notional
+			trades[i].volume = &volume
+			delete(byRef, trades[i].ref)
+		}
+	}
+	for _, f := range traded {
+		if _, ok := byRef[f.ExternalRef]; !ok || f.FilledAt.Before(from) || !f.FilledAt.Before(to) {
+			continue
+		}
+		volume := f.Notional
+		trades = append(trades, trade{ref: f.ExternalRef, customer: f.CustomerID, venue: f.Venue, at: f.FilledAt, volume: &volume, fees: model.NewAmount(0), venueFees: model.NewAmount(0)})
+	}
+	return trades
 }
 
 // foldFills merges the entries of each fill's posts into one trade, keyed by the fill's reference without a date suffix.

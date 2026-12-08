@@ -566,7 +566,7 @@ func (h handler) serviceNetworks(c *gin.Context) {
 
 // serviceTradingActivity shows another backend service one business's settled trades in a window.
 // @Summary Trading activity of a business (service)
-// @Description For the vendoring console. The business's settled trades from from up to to: Hyperliquid and Phoenix fills as the ledger recorded them, and Solana swaps. Gives distinct traders, and trades, traders, business fees and venue fees per product, per venue and per UTC day that had trades. Volume is the USDC traded and is null for a group holding fills, since fills do not record it. Amounts are USDC base units. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Description For the vendoring console. The business's settled trades from from up to to: Hyperliquid and Phoenix fills as the ledger recorded them, and Solana swaps. Gives distinct traders, and trades, traders, business fees and venue fees per product, per venue and per UTC day that had trades. Volume is the USDC traded and is null for a group holding a fill settled before fills recorded what they traded. Amounts are USDC base units. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
 // @Tags internal
 // @Produce json
 // @Security ServiceAuth

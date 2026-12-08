@@ -42,12 +42,15 @@ const (
 	PhoenixCollateralDigits = 6
 )
 
-// PhoenixTrade is one Phoenix fill with what it realised: pnl and fee are decimal USDC, a negative fee is a rebate.
+// PhoenixTrade is one Phoenix fill with what it realised and traded: pnl and fee are decimal USDC, a negative fee is a rebate, and size is signed base units.
 type PhoenixTrade struct {
 	ID          string
 	Time        time.Time
 	RealizedPnl string
 	Fee         string
+	Symbol      string
+	Size        string
+	Price       string
 }
 
 // PhoenixCollateral is one USDC collateral move of a Phoenix account's cross-margin trader: Amount is in Phoenix's
@@ -102,11 +105,14 @@ type phoenixHistoryPage interface {
 // phoenixTradePage is one page of Phoenix's trade history.
 type phoenixTradePage struct {
 	Data []struct {
-		Timestamp   string  `json:"timestamp"`
-		Fees        string  `json:"fees"`
-		FillID      *string `json:"fillId"`
-		Signature   *string `json:"signature"`
-		RealizedPnl string  `json:"realizedPnl"`
+		Timestamp     string  `json:"timestamp"`
+		Fees          string  `json:"fees"`
+		FillID        *string `json:"fillId"`
+		Signature     *string `json:"signature"`
+		RealizedPnl   string  `json:"realizedPnl"`
+		MarketSymbol  string  `json:"marketSymbol"`
+		BaseLotsDelta string  `json:"baseLotsDelta"`
+		Price         string  `json:"price"`
 	} `json:"data"`
 	phoenixPaging
 }
@@ -184,7 +190,7 @@ func (p PhoenixAPI) Trades(ctx context.Context, account string, since time.Time)
 			default:
 				return false, fmt.Errorf("settlement: phoenix trade at %s has no fill id or signature", t.Timestamp)
 			}
-			out = append(out, PhoenixTrade{ID: id, Time: at, RealizedPnl: t.RealizedPnl, Fee: t.Fees})
+			out = append(out, PhoenixTrade{ID: id, Time: at, RealizedPnl: t.RealizedPnl, Fee: t.Fees, Symbol: t.MarketSymbol, Size: t.BaseLotsDelta, Price: t.Price})
 		}
 		return older, nil
 	})
@@ -353,7 +359,11 @@ func phoenixEvent(t PhoenixTrade, acc account) (event, error) {
 		return event{}, err
 	}
 	pnl, fee = foldRebate(pnl, fee)
-	return event{at: t.Time.UnixMilli(), ref: "phx:trade:" + t.ID, pnl: pnl, fee: fee, builder: model.NewAmount(0)}, nil
+	traded, err := newFillTrade(t.Symbol, t.Size, t.Price, acc.asset.Decimals)
+	if err != nil {
+		return event{}, err
+	}
+	return event{at: t.Time.UnixMilli(), ref: "phx:trade:" + t.ID, pnl: pnl, fee: fee, builder: model.NewAmount(0), fill: traded}, nil
 }
 
 // fundingEvent reads a settled Phoenix funding payment as a signed pnl, received is a profit and paid a loss.

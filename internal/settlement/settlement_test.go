@@ -49,9 +49,9 @@ type fakeVenue struct {
 // Fills returns three fills: a profit with a fee, a loss with a rebate, and a spot fill whose fee is not USDC.
 func (f *fakeVenue) Fills(_ context.Context, _ string, start, _ time.Time) ([]hyperliquid.Fill, error) {
 	return since(start, []hyperliquid.Fill{
-		{Tid: 1, Time: f.at + 1000, ClosedPnl: "3.5", Fee: "0.25", FeeToken: "USDC"},
-		{Tid: 2, Time: f.at + 2000, ClosedPnl: "-1.25", Fee: "-0.01", FeeToken: "USDC"},
-		{Tid: 3, Time: f.at + 3000, ClosedPnl: "0.0", Fee: "0.1", FeeToken: "PURR"},
+		{Tid: 1, Time: f.at + 1000, Coin: "ETH", Sz: "0.5", Px: "3000.25", ClosedPnl: "3.5", Fee: "0.25", FeeToken: "USDC"},
+		{Tid: 2, Time: f.at + 2000, Coin: "ETH", Sz: "1", Px: "2", ClosedPnl: "-1.25", Fee: "-0.01", FeeToken: "USDC"},
+		{Tid: 3, Time: f.at + 3000, Coin: "PURR/USDC", Sz: "10", Px: "0.1", ClosedPnl: "0.0", Fee: "0.1", FeeToken: "PURR"},
 	}, func(x hyperliquid.Fill) int64 { return x.Time }), nil
 }
 
@@ -185,7 +185,24 @@ func TestReplicasPostEachEventOnce(t *testing.T) {
 	require.NoError(t, d.Admin.NewSelect().Table("ledger_transaction").Column("external_ref").
 		Where("kind = ?", ledger.KindVenueFee).Where("customer_id = ?", first.CustomerID).OrderExpr("external_ref").Scan(ctx, &refs))
 	require.Equal(t, []string{"hl:fill:1:" + first.AccountAddress, "hl:ledger:0xsend:send:" + first.AccountAddress}, refs)
+	require.Equal(t, 6, rowCount(t, d, "venue_fill", ""))
+	var notional []string
+	require.NoError(t, d.Admin.NewSelect().Table("venue_fill").Column("notional").
+		Where("venue_account_id = ?", first.ID).OrderExpr("filled_at").Scan(ctx, &notional))
+	require.Equal(t, []string{"1500125000", "2000000", "1000000"}, notional)
 	testdb.LedgerBalanced(t, d)
+}
+
+// rowCount counts the rows of a table, only those matching where when it is not empty.
+func rowCount(t *testing.T, d testdb.DB, table, where string, args ...any) int {
+	t.Helper()
+	q := d.Admin.NewSelect().Table(table)
+	if where != "" {
+		q = q.Where(where, args...)
+	}
+	n, err := q.Count(context.Background())
+	require.NoError(t, err)
+	return int(n)
 }
 
 // stallAlerts counts the stall alerts the worker sends, by stream.
@@ -657,8 +674,8 @@ func (f *fakePhoenix) Collateral(_ context.Context, _ string, since time.Time) (
 func (f *fakePhoenix) Trades(_ context.Context, _ string, since time.Time) ([]settlement.PhoenixTrade, error) {
 	var out []settlement.PhoenixTrade
 	for _, tr := range []settlement.PhoenixTrade{
-		{ID: "f1", Time: f.at.Add(time.Second), RealizedPnl: "3.5", Fee: "0.25"},
-		{ID: "f2", Time: f.at.Add(2 * time.Second), RealizedPnl: "-1.25", Fee: "-0.01"},
+		{ID: "f1", Time: f.at.Add(time.Second), RealizedPnl: "3.5", Fee: "0.25", Symbol: "SOL", Size: "-2", Price: "100.5"},
+		{ID: "f2", Time: f.at.Add(2 * time.Second), RealizedPnl: "-1.25", Fee: "-0.01", Symbol: "SOL", Size: "1", Price: "99"},
 	} {
 		if !tr.Time.Before(since) {
 			out = append(out, tr)
@@ -705,6 +722,10 @@ func TestPhoenixTradesPostOnce(t *testing.T) {
 	require.NoError(t, d.Admin.NewSelect().Table("ledger_transaction").Column("external_ref").
 		Where("kind = ?", ledger.KindVenueFee).Scan(ctx, &refs))
 	require.Equal(t, []string{"phx:trade:f1:" + va.AccountAddress}, refs)
+	var sizes []string
+	require.NoError(t, d.Admin.NewSelect().Table("venue_fill").ColumnExpr("size || ' ' || notional").
+		Where("venue_account_id = ?", va.ID).OrderExpr("filled_at").Scan(ctx, &sizes))
+	require.Equal(t, []string{"2 201000000", "1 99000000"}, sizes)
 	testdb.LedgerBalanced(t, d)
 }
 
