@@ -46,6 +46,7 @@ func NewPeriods(db bun.IDB) *Periods {
 
 // Open creates the period from startsAt to endsAt and records it, or returns the one already there; created says which.
 func (p *Periods) Open(ctx context.Context, actor audit.Actor, startsAt, endsAt time.Time) (model.AccountingPeriod, bool, error) {
+	startsAt, endsAt = startsAt.Truncate(time.Microsecond), endsAt.Truncate(time.Microsecond)
 	if !endsAt.After(startsAt) {
 		return model.AccountingPeriod{}, false, store.ErrInvalid
 	}
