@@ -155,3 +155,19 @@ jobs:
       - *setup-go
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  # Asks the deploy repo to rebuild and redeploy the VPS stack once main is green. Needs secrets.DEPLOY_DISPATCH_TOKEN,
+  # a token with Contents: write on the deploy repo; vars.DEPLOY_REPOSITORY overrides <owner>/ultrafinance-deploy.
+  deploy:
+    name: Trigger the VPS deploy
+    needs: [check, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Dispatch the deploy
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOY_DISPATCH_TOKEN }}
+          DEPLOY_REPOSITORY: ${{ vars.DEPLOY_REPOSITORY || format('{0}/ultrafinance-deploy', github.repository_owner) }}
+        run: gh api "repos/$DEPLOY_REPOSITORY/dispatches" -f event_type=deploy
