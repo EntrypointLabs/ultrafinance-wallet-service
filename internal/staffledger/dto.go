@@ -143,6 +143,58 @@ type treasuryReply struct {
 	Balances []treasuryView `json:"balances"`
 }
 
+// networkView is what a business's customer wallets, venue accounts and deposit addresses hold on one chain, in base units of the unit.
+type networkView struct {
+	ChainID  string       `json:"chain_id" bun:"chain_id"`
+	Unit     string       `json:"unit" bun:"unit"`
+	Decimals int16        `json:"decimals" bun:"decimals"`
+	Held     model.Amount `json:"held" bun:"held"`
+}
+
+// networksReply lists a business's holdings per chain and unit.
+type networksReply struct {
+	Networks []networkView `json:"networks"`
+}
+
+// activityFigures are the settled trades of one group: how many, by how many customers, the USDC traded when every venue reported it, the business's fees and the venue's fees, in USDC base units.
+type activityFigures struct {
+	Trades    int           `json:"trades"`
+	Traders   int           `json:"traders"`
+	Volume    *model.Amount `json:"volume" swaggertype:"string"`
+	Fees      model.Amount  `json:"fees"`
+	VenueFees model.Amount  `json:"venue_fees"`
+}
+
+// productActivityView is the settled trades of one product: perps, spot, predictions or other.
+type productActivityView struct {
+	Product string `json:"product"`
+	activityFigures
+}
+
+// venueActivityView is the settled trades on one venue and the product they count as.
+type venueActivityView struct {
+	Venue   string `json:"venue"`
+	Product string `json:"product"`
+	activityFigures
+}
+
+// dayActivityView is one UTC day of settled trades: distinct traders that day and the figures per product.
+type dayActivityView struct {
+	Date     string                `json:"date"`
+	Traders  int                   `json:"traders"`
+	Products []productActivityView `json:"products"`
+}
+
+// activityReply is a business's settled trades in a window: distinct traders, figures per product and venue, and the days that had trades.
+type activityReply struct {
+	From     time.Time             `json:"from"`
+	To       time.Time             `json:"to"`
+	Traders  int                   `json:"traders"`
+	Products []productActivityView `json:"products"`
+	Venues   []venueActivityView   `json:"venues"`
+	Days     []dayActivityView     `json:"days"`
+}
+
 // entryView is one ledger entry on a business's own account.
 type entryView struct {
 	Seq           int64        `json:"seq"`

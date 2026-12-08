@@ -50,6 +50,7 @@ func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.M
 		r.Admin.POST("/apps/:app_id/payouts/:id/cancel", append(d.Strict(httpapi.LimitStaffSign), httpapi.RequireStaff(d, httpapi.StaffAdmin, httpapi.StaffRisk), h.cancelPayout)...)
 		r.Internal.GET("/apps/:app_id/payout-destinations", httpapi.RequireVendoringApp(d), h.serviceListDestinations)
 		r.Internal.GET("/apps/:app_id/payouts", httpapi.RequireVendoringApp(d), h.serviceListPayouts)
+		r.Internal.GET("/apps/:app_id/payout-approvals", httpapi.RequireVendoringApp(d), h.serviceApprovals)
 		serviceWrites := slices.Clip(append(d.Strict(httpapi.LimitPayout), httpapi.RequireServiceScope(d, httpapi.ScopeInternalWrite), httpapi.RequireVendoringApp(d)))
 		if idempotent != nil {
 			serviceWrites = append(serviceWrites, idempotent)
@@ -106,6 +107,31 @@ func (h *Handler) serviceListDestinations(c *gin.Context) {
 // @Router /internal/v1/apps/{app_id}/payouts [get]
 func (h *Handler) serviceListPayouts(c *gin.Context) {
 	h.listPayouts(c)
+}
+
+// serviceApprovals handles GET /internal/v1/apps/{app_id}/payout-approvals.
+// @Summary List a business's open payouts and their signing progress (service)
+// @Description For the vendoring console. The business's payouts still requested, held or sending, newest first, at most 200. A payout the reserve pays waits for the reserve's signers, who are UltraFinance staff: proposal_status is its reserve transaction's state, signatures how many signers approved it and threshold how many it needs. They are null and 0 for a payout with no reserve transaction yet, or one the till pays. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Success 200 {object} approvalsReply
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/payout-approvals [get]
+func (h *Handler) serviceApprovals(c *gin.Context) {
+	who, err := h.caller(c)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	items, err := h.svc.Approvals(c.Request.Context(), who.AppID)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, approvalsReply{Items: items})
 }
 
 // serviceCreateDestination handles POST /internal/v1/apps/{app_id}/payout-destinations.

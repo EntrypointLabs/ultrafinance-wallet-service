@@ -315,3 +315,43 @@ func changed(res sql.Result, err error) (bool, error) {
 	n, err := res.RowsAffected()
 	return n > 0, err
 }
+
+// openPayouts returns up to limit of the app's payouts still requested, held or sending, newest first.
+func openPayouts(ctx context.Context, db bun.IDB, appID int, limit int) ([]model.Payout, error) {
+	var rows []model.Payout
+	err := db.NewSelect().Model(&rows).Where("app_id = ?", appID).
+		Where("status in (?)", bun.In([]string{statusRequested, statusHeld, statusSending})).
+		OrderExpr("id desc").Limit(int64(limit)).Scan(ctx)
+	return rows, store.Wrap(err)
+}
+
+// payoutProposals returns the reserve proposal of each given payout that has one, with the signers its reserve needs, oldest first.
+func payoutProposals(ctx context.Context, db bun.IDB, appID int, payoutIDs []uuid.UUID) ([]proposalRow, error) {
+	var rows []proposalRow
+	err := db.NewRaw(`
+		SELECT m.payout_id, p.id AS proposal_id, p.status, w.threshold
+		FROM movement AS m
+		JOIN reserve_proposal AS p ON p.movement_id = m.id
+		JOIN platform_wallet AS w ON w.id = p.platform_wallet_id
+		WHERE m.app_id = ? AND m.payout_id IN (?)
+		ORDER BY p.id`, appID, bun.In(payoutIDs)).Scan(ctx, &rows)
+	return rows, store.Wrap(err)
+}
+
+// signatureCounts returns how many signers approved each given reserve proposal.
+func signatureCounts(ctx context.Context, db bun.IDB, proposalIDs []uuid.UUID) (map[uuid.UUID]int, error) {
+	var rows []struct {
+		ProposalID uuid.UUID `bun:"reserve_proposal_id"`
+		Signatures int       `bun:"signatures"`
+	}
+	err := db.NewRaw(`
+		SELECT reserve_proposal_id, count(*) AS signatures
+		FROM reserve_proposal_signature
+		WHERE reserve_proposal_id IN (?)
+		GROUP BY reserve_proposal_id`, bun.In(proposalIDs)).Scan(ctx, &rows)
+	out := make(map[uuid.UUID]int, len(rows))
+	for _, r := range rows {
+		out[r.ProposalID] = r.Signatures
+	}
+	return out, store.Wrap(err)
+}

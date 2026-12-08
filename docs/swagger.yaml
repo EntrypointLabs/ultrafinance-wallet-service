@@ -286,6 +286,37 @@ definitions:
       status:
         type: string
     type: object
+  payout.ApprovalView:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        type: integer
+      completed_at:
+        type: string
+      created_at:
+        type: string
+      destination_id:
+        type: string
+      failure_code:
+        type: string
+      fiat_transfer_id:
+        type: string
+      id:
+        type: string
+      proposal_status:
+        type: string
+      requested_by:
+        type: string
+      signatures:
+        type: integer
+      source:
+        type: string
+      status:
+        type: string
+      threshold:
+        type: integer
+    type: object
   payout.DestinationView:
     properties:
       active_from:
@@ -333,6 +364,13 @@ definitions:
         type: string
       status:
         type: string
+    type: object
+  payout.approvalsReply:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/payout.ApprovalView'
+        type: array
     type: object
   payout.payoutRequest:
     properties:
@@ -1246,6 +1284,38 @@ definitions:
       updated_at:
         type: string
     type: object
+  staffledger.activityReply:
+    properties:
+      days:
+        items:
+          $ref: '#/definitions/staffledger.dayActivityView'
+        type: array
+      from:
+        type: string
+      products:
+        items:
+          $ref: '#/definitions/staffledger.productActivityView'
+        type: array
+      to:
+        type: string
+      traders:
+        type: integer
+      venues:
+        items:
+          $ref: '#/definitions/staffledger.venueActivityView'
+        type: array
+    type: object
+  staffledger.dayActivityView:
+    properties:
+      date:
+        type: string
+      products:
+        items:
+          $ref: '#/definitions/staffledger.productActivityView'
+        type: array
+      traders:
+        type: integer
+    type: object
   staffledger.entryView:
     properties:
       account_id:
@@ -1264,6 +1334,24 @@ definitions:
         type: string
       unit:
         type: string
+    type: object
+  staffledger.networkView:
+    properties:
+      chain_id:
+        type: string
+      decimals:
+        type: integer
+      held:
+        type: string
+      unit:
+        type: string
+    type: object
+  staffledger.networksReply:
+    properties:
+      networks:
+        items:
+          $ref: '#/definitions/staffledger.networkView'
+        type: array
     type: object
   staffledger.periodRequest:
     properties:
@@ -1291,6 +1379,21 @@ definitions:
   staffledger.postedView:
     properties:
       transaction_id:
+        type: string
+    type: object
+  staffledger.productActivityView:
+    properties:
+      fees:
+        type: string
+      product:
+        type: string
+      traders:
+        type: integer
+      trades:
+        type: integer
+      venue_fees:
+        type: string
+      volume:
         type: string
     type: object
   staffledger.reasonRequest:
@@ -1445,6 +1548,23 @@ definitions:
       treasury:
         type: string
       unit:
+        type: string
+    type: object
+  staffledger.venueActivityView:
+    properties:
+      fees:
+        type: string
+      product:
+        type: string
+      traders:
+        type: integer
+      trades:
+        type: integer
+      venue:
+        type: string
+      venue_fees:
+        type: string
+      volume:
         type: string
     type: object
 info:
@@ -3794,6 +3914,73 @@ paths:
       summary: Sign a customer's Solana venue transaction
       tags:
       - internal
+  /internal/v1/apps/{app_id}/networks:
+    get:
+      description: For the vendoring console. What the business's customer wallets,
+        venue accounts and deposit addresses hold on each chain, per unit, in base
+        units. The treasury itself sits in the shared reserve and is not split by
+        chain. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.networksReply'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Holdings per network of a business (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/payout-approvals:
+    get:
+      description: 'For the vendoring console. The business''s payouts still requested,
+        held or sending, newest first, at most 200. A payout the reserve pays waits
+        for the reserve''s signers, who are UltraFinance staff: proposal_status is
+        its reserve transaction''s state, signatures how many signers approved it
+        and threshold how many it needs. They are null and 0 for a payout with no
+        reserve transaction yet, or one the till pays. Needs a token from the vendoring
+        service (VENDORING_ISSUER) with wallet:read.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.approvalsReply'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: List a business's open payouts and their signing progress (service)
+      tags:
+      - internal
   /internal/v1/apps/{app_id}/payout-destinations:
     get:
       description: For the vendoring console. Same paging and response as GET /v1/payout-destinations.
@@ -4127,6 +4314,55 @@ paths:
       security:
       - ServiceAuth: []
       summary: Mark a business's referral reward paid (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/trading-activity:
+    get:
+      description: 'For the vendoring console. The business''s settled trades from
+        from up to to: Hyperliquid and Phoenix fills as the ledger recorded them,
+        and Solana swaps. Gives distinct traders, and trades, traders, business fees
+        and venue fees per product, per venue and per UTC day that had trades. Volume
+        is the USDC traded and is null for a group holding fills, since fills do not
+        record it. Amounts are USDC base units. The window is at most 400 days. Needs
+        a token from the vendoring service (VENDORING_ISSUER) with wallet:read.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Start of the window, RFC 3339, inclusive
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: End of the window, RFC 3339, exclusive
+        in: query
+        name: to
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.activityReply'
+        "400":
+          description: Missing or invalid from or to
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Trading activity of a business (service)
       tags:
       - internal
   /internal/v1/apps/{app_id}/treasury:

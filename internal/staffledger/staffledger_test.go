@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -486,5 +487,72 @@ func TestStatements(t *testing.T) {
 	require.Equal(t, "1000000", entries.Items[0].Amount)
 	require.Equal(t, http.StatusNotFound, get("/v1/ledger/accounts/"+otherTreasury.ID.String()+"/entries", nil))
 
+	testdb.LedgerBalanced(t, d)
+}
+
+// TestTradingActivityAndNetworks checks fills and swaps add up per product, venue and day, funding is not a trade, and holdings sum per chain.
+func TestTradingActivityAndNetworks(t *testing.T) {
+	ctx := context.Background()
+	d := testdb.New(t)
+	assets := testdb.Seed(t, d.Admin)
+	app := testdb.App(t, d.Admin)
+	customer := testdb.Customer(t, d.Admin, app)
+	statements := staffledger.NewStatements(d.App)
+
+	hl := model.VenueAccount{AppID: app.AppID, CustomerID: customer.ID, Venue: "hyperliquid", AccountAddress: "0x00000000000000000000000000000000000000d4"}
+	insert(t, d, &hl)
+	jup := model.VenueAccount{AppID: app.AppID, CustomerID: customer.ID, Venue: "jupiter", AccountAddress: "So1anaAccount111111111111111111111111111111"}
+	insert(t, d, &jup)
+	holding, err := ledger.EnsureAccount(ctx, d.App, ledger.AccountKey{Kind: ledger.AccountVenueHolding, Unit: "USDC", AssetID: &assets.USDCHyperCore, AppID: &app.AppID, VenueAccountID: &hl.ID})
+	require.NoError(t, err)
+	balance, err := ledger.EnsureAccount(ctx, d.App, ledger.AccountKey{Kind: ledger.AccountCustomerBalance, Unit: "USDC", AppID: &app.AppID, CustomerID: &customer.ID})
+	require.NoError(t, err)
+	post := func(kind, ref string, debit, credit uuid.UUID, amount int64) {
+		_, err := ledger.Post(ctx, d.App, ledger.PostRequest{
+			Kind: kind, AppID: &app.AppID, CustomerID: &customer.ID, IdempotencyKey: kind + ":" + ref, ExternalRef: ref,
+			Entries: []ledger.Entry{
+				{AccountID: debit, Direction: ledger.Debit, Amount: model.NewAmount(amount)},
+				{AccountID: credit, Direction: ledger.Credit, Amount: model.NewAmount(amount)},
+			},
+		})
+		require.NoError(t, err)
+	}
+	post(ledger.KindTradeSettlement, "hl:fill:1:"+hl.AccountAddress, holding.ID, balance.ID, 5_000_000)
+	post(ledger.KindVenueFee, "hl:fill:1:"+hl.AccountAddress, balance.ID, holding.ID, 1_000)
+	post(ledger.KindTradeSettlement, "hl:funding:1:BTC:"+hl.AccountAddress, holding.ID, balance.ID, 10)
+	_, err = d.Admin.NewRaw(`insert into solana_trade (app_id, customer_id, signature, venue_account_id, slot, usdc_change, fee, cost_change, pnl)
+		values (?, ?, ?, ?, 1, -2000000, 3000, 1997000, 0)`, app.AppID, customer.ID, strings.Repeat("5", 88), jup.ID).Exec(ctx)
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	got, err := statements.TradingActivity(ctx, app.AppID, now.Add(-time.Hour), now.Add(time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, 1, got.Traders)
+	require.Len(t, got.Products, 2)
+	perps, spot := got.Products[0], got.Products[1]
+	require.Equal(t, "perps", perps.Product)
+	require.Equal(t, 1, perps.Trades)
+	require.Nil(t, perps.Volume)
+	require.Equal(t, "1000", perps.VenueFees.String())
+	require.Equal(t, "spot", spot.Product)
+	require.Equal(t, 1, spot.Trades)
+	require.Equal(t, "2000000", spot.Volume.String())
+	require.Equal(t, "3000", spot.Fees.String())
+	require.Len(t, got.Venues, 2)
+	require.Equal(t, "hyperliquid", got.Venues[0].Venue)
+	require.Equal(t, "jupiter", got.Venues[1].Venue)
+	require.Len(t, got.Days, 1)
+	require.Equal(t, 1, got.Days[0].Traders)
+
+	earlier, err := statements.TradingActivity(ctx, app.AppID, now.Add(-48*time.Hour), now.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Zero(t, earlier.Traders)
+	require.Empty(t, earlier.Products)
+
+	networks, err := statements.Networks(ctx, app.AppID)
+	require.NoError(t, err)
+	require.Len(t, networks, 1)
+	require.Equal(t, testdb.ChainHyperCore, networks[0].ChainID)
+	require.Equal(t, "4999010", networks[0].Held.String())
 	testdb.LedgerBalanced(t, d)
 }

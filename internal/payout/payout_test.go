@@ -893,3 +893,39 @@ func TestPayoutRoutesNeedSecretKeyAndScope(t *testing.T) {
 		}
 	}
 }
+
+// TestApprovals checks an open reserve payout lists its signing progress and a closed one drops off the list.
+func TestApprovals(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	empty, err := f.svc.Approvals(ctx, f.app.AppID)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+	dest := usdcDestination(t, f)
+	p, _, err := f.svc.Create(ctx, f.who, "approve-me", payoutRequest{DestinationID: dest.ID, Source: "treasury", AssetID: f.assets.USDCBase, Amount: model.NewAmount(2_000)})
+	require.NoError(t, err)
+	_, err = f.svc.DispatchOnce(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, f.queue.proposed, 1)
+	proposal := model.ReserveProposal{MovementID: f.queue.proposed[0].ID, PlatformWalletID: f.reserve.ID, ChainID: testdb.ChainBase}
+	_, err = f.d.Admin.NewInsert().Model(&proposal).Returning("id").Exec(ctx)
+	require.NoError(t, err)
+	_, err = f.d.Admin.NewRaw("insert into reserve_proposal_signature (reserve_proposal_id, signer_address) values (?, ?)", proposal.ID, "0x00000000000000000000000000000000000000c3").Exec(ctx)
+	require.NoError(t, err)
+
+	got, err := f.svc.Approvals(ctx, f.app.AppID)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, p.ID, got[0].ID)
+	require.Equal(t, statusHeld, got[0].Status)
+	require.Equal(t, f.who.RequestedBy, got[0].RequestedBy)
+	require.Equal(t, "pending", *got[0].ProposalStatus)
+	require.Equal(t, 1, got[0].Signatures)
+	require.Equal(t, 2, *got[0].Threshold)
+
+	_, err = f.svc.Cancel(ctx, f.app.AppID, p.ID, audit.Actor{Type: audit.ActorPlatformUser, ID: uuid.NewString()})
+	require.NoError(t, err)
+	got, err = f.svc.Approvals(ctx, f.app.AppID)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}

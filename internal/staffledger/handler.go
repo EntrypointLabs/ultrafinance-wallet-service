@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
@@ -540,6 +541,72 @@ func (h handler) treasury(c *gin.Context) {
 // @Router /internal/v1/apps/{app_id}/treasury [get]
 func (h handler) serviceTreasury(c *gin.Context) {
 	h.treasury(c)
+}
+
+// serviceNetworks shows another backend service what one business holds per chain.
+// @Summary Holdings per network of a business (service)
+// @Description For the vendoring console. What the business's customer wallets, venue accounts and deposit addresses hold on each chain, per unit, in base units. The treasury itself sits in the shared reserve and is not split by chain. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Success 200 {object} networksReply
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/networks [get]
+func (h handler) serviceNetworks(c *gin.Context) {
+	appID, err := h.appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	networks, err := h.statements.Networks(c.Request.Context(), appID)
+	h.reply(c, http.StatusOK, networksReply{Networks: networks}, err)
+}
+
+// serviceTradingActivity shows another backend service one business's settled trades in a window.
+// @Summary Trading activity of a business (service)
+// @Description For the vendoring console. The business's settled trades from from up to to: Hyperliquid and Phoenix fills as the ledger recorded them, and Solana swaps. Gives distinct traders, and trades, traders, business fees and venue fees per product, per venue and per UTC day that had trades. Volume is the USDC traded and is null for a group holding fills, since fills do not record it. Amounts are USDC base units. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param from query string true "Start of the window, RFC 3339, inclusive"
+// @Param to query string true "End of the window, RFC 3339, exclusive"
+// @Success 200 {object} activityReply
+// @Failure 400 {object} httperror.Response "Missing or invalid from or to"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/trading-activity [get]
+func (h handler) serviceTradingActivity(c *gin.Context) {
+	appID, err := h.appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	from, to, err := windowOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	out, err := h.statements.TradingActivity(c.Request.Context(), appID, from, to)
+	h.reply(c, http.StatusOK, out, err)
+}
+
+// windowOf reads the from and to query values and refuses a window that is empty, backwards or longer than maxActivityDays.
+func windowOf(c *gin.Context) (time.Time, time.Time, error) {
+	from, err := time.Parse(time.RFC3339, c.Query("from"))
+	if err != nil {
+		return time.Time{}, time.Time{}, httperror.BadRequest("from must be an RFC 3339 time")
+	}
+	to, err := time.Parse(time.RFC3339, c.Query("to"))
+	if err != nil {
+		return time.Time{}, time.Time{}, httperror.BadRequest("to must be an RFC 3339 time")
+	}
+	if !to.After(from) || to.Sub(from) > maxActivityDays*24*time.Hour {
+		return time.Time{}, time.Time{}, httperror.BadRequest("to must be after from and at most " + strconv.Itoa(maxActivityDays) + " days later")
+	}
+	return from.UTC(), to.UTC(), nil
 }
 
 // transactions lists the calling business's ledger transactions, newest first.

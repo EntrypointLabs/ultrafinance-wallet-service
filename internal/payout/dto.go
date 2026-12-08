@@ -85,3 +85,25 @@ func destinationID(d model.PayoutDestination) uuid.UUID { return d.ID }
 
 // payoutID returns a payout's id, the cursor of the list.
 func payoutID(p model.Payout) uuid.UUID { return p.ID }
+
+// proposalRow is the reserve proposal of one payout and the signers its reserve needs.
+type proposalRow struct {
+	PayoutID   uuid.UUID `bun:"payout_id"`
+	ProposalID uuid.UUID `bun:"proposal_id"`
+	Status     string    `bun:"status"`
+	Threshold  *int      `bun:"threshold"`
+}
+
+// ApprovalView is an open payout with who asked for it and, when the reserve pays it, how many of the reserve's signers approved its transaction so far.
+type ApprovalView struct {
+	PayoutView
+	RequestedBy    uuid.UUID `json:"requested_by"`
+	ProposalStatus *string   `json:"proposal_status"`
+	Signatures     int       `json:"signatures"`
+	Threshold      *int      `json:"threshold"`
+}
+
+// approvalsReply lists a business's open payouts and their signing progress.
+type approvalsReply struct {
+	Items []ApprovalView `json:"items"`
+}

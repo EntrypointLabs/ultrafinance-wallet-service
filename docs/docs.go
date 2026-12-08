@@ -3497,6 +3497,98 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/apps/{app_id}/networks": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. What the business's customer wallets, venue accounts and deposit addresses hold on each chain, per unit, in base units. The treasury itself sits in the shared reserve and is not split by chain. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Holdings per network of a business (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/staffledger.networksReply"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/payout-approvals": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. The business's payouts still requested, held or sending, newest first, at most 200. A payout the reserve pays waits for the reserve's signers, who are UltraFinance staff: proposal_status is its reserve transaction's state, signatures how many signers approved it and threshold how many it needs. They are null and 0 for a payout with no reserve transaction yet, or one the till pays. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List a business's open payouts and their signing progress (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/payout.approvalsReply"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/apps/{app_id}/payout-destinations": {
             "get": {
                 "security": [
@@ -3984,6 +4076,72 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Not released to the business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/trading-activity": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. The business's settled trades from from up to to: Hyperliquid and Phoenix fills as the ledger recorded them, and Solana swaps. Gives distinct traders, and trades, traders, business fees and venue fees per product, per venue and per UTC day that had trades. Volume is the USDC traded and is null for a group holding fills, since fills do not record it. Amounts are USDC base units. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Trading activity of a business (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start of the window, RFC 3339, inclusive",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End of the window, RFC 3339, exclusive",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/staffledger.activityReply"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing or invalid from or to",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -5902,6 +6060,53 @@ const docTemplate = `{
                 }
             }
         },
+        "payout.ApprovalView": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "asset_id": {
+                    "type": "integer"
+                },
+                "completed_at": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "destination_id": {
+                    "type": "string"
+                },
+                "failure_code": {
+                    "type": "string"
+                },
+                "fiat_transfer_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "proposal_status": {
+                    "type": "string"
+                },
+                "requested_by": {
+                    "type": "string"
+                },
+                "signatures": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "threshold": {
+                    "type": "integer"
+                }
+            }
+        },
         "payout.DestinationView": {
             "type": "object",
             "properties": {
@@ -5972,6 +6177,17 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                }
+            }
+        },
+        "payout.approvalsReply": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/payout.ApprovalView"
+                    }
                 }
             }
         },
@@ -7318,6 +7534,55 @@ const docTemplate = `{
                 }
             }
         },
+        "staffledger.activityReply": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.dayActivityView"
+                    }
+                },
+                "from": {
+                    "type": "string"
+                },
+                "products": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.productActivityView"
+                    }
+                },
+                "to": {
+                    "type": "string"
+                },
+                "traders": {
+                    "type": "integer"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.venueActivityView"
+                    }
+                }
+            }
+        },
+        "staffledger.dayActivityView": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "products": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.productActivityView"
+                    }
+                },
+                "traders": {
+                    "type": "integer"
+                }
+            }
+        },
         "staffledger.entryView": {
             "type": "object",
             "properties": {
@@ -7344,6 +7609,34 @@ const docTemplate = `{
                 },
                 "unit": {
                     "type": "string"
+                }
+            }
+        },
+        "staffledger.networkView": {
+            "type": "object",
+            "properties": {
+                "chain_id": {
+                    "type": "string"
+                },
+                "decimals": {
+                    "type": "integer"
+                },
+                "held": {
+                    "type": "string"
+                },
+                "unit": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.networksReply": {
+            "type": "object",
+            "properties": {
+                "networks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.networkView"
+                    }
                 }
             }
         },
@@ -7386,6 +7679,29 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "transaction_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.productActivityView": {
+            "type": "object",
+            "properties": {
+                "fees": {
+                    "type": "string"
+                },
+                "product": {
+                    "type": "string"
+                },
+                "traders": {
+                    "type": "integer"
+                },
+                "trades": {
+                    "type": "integer"
+                },
+                "venue_fees": {
+                    "type": "string"
+                },
+                "volume": {
                     "type": "string"
                 }
             }
@@ -7616,6 +7932,32 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "unit": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.venueActivityView": {
+            "type": "object",
+            "properties": {
+                "fees": {
+                    "type": "string"
+                },
+                "product": {
+                    "type": "string"
+                },
+                "traders": {
+                    "type": "integer"
+                },
+                "trades": {
+                    "type": "integer"
+                },
+                "venue": {
+                    "type": "string"
+                },
+                "venue_fees": {
+                    "type": "string"
+                },
+                "volume": {
                     "type": "string"
                 }
             }

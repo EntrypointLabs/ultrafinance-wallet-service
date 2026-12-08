@@ -539,3 +539,45 @@ func (s *Service) SettleFiat(ctx context.Context, tx bun.IDB, ft model.FiatTrans
 	}
 	return complete(ctx, tx, p, reserve.ID, nil)
 }
+
+// maxApprovals is the most open payouts the approvals list shows.
+const maxApprovals = 200
+
+// Approvals returns the app's open payouts, newest first, each with how far its reserve transaction is through signing.
+func (s *Service) Approvals(ctx context.Context, appID int) ([]ApprovalView, error) {
+	payouts, err := openPayouts(ctx, s.db, appID, maxApprovals)
+	if err != nil || len(payouts) == 0 {
+		return []ApprovalView{}, err
+	}
+	ids := make([]uuid.UUID, 0, len(payouts))
+	for _, p := range payouts {
+		ids = append(ids, p.ID)
+	}
+	proposals, err := payoutProposals(ctx, s.db, appID, ids)
+	if err != nil {
+		return nil, err
+	}
+	byPayout := make(map[uuid.UUID]proposalRow, len(proposals))
+	proposalIDs := make([]uuid.UUID, 0, len(proposals))
+	for _, p := range proposals {
+		byPayout[p.PayoutID] = p
+		proposalIDs = append(proposalIDs, p.ProposalID)
+	}
+	signatures := map[uuid.UUID]int{}
+	if len(proposalIDs) > 0 {
+		if signatures, err = signatureCounts(ctx, s.db, proposalIDs); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]ApprovalView, 0, len(payouts))
+	for _, p := range payouts {
+		view := ApprovalView{PayoutView: payoutView(p), RequestedBy: p.RequestedBy}
+		if proposal, ok := byPayout[p.ID]; ok {
+			view.ProposalStatus = &proposal.Status
+			view.Threshold = proposal.Threshold
+			view.Signatures = signatures[proposal.ProposalID]
+		}
+		out = append(out, view)
+	}
+	return out, nil
+}
