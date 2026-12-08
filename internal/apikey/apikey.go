@@ -1,6 +1,6 @@
 // Package apikey is the Gin guard for business API keys: it checks the key through the kit's shared verifier, answers
 // 401 or 403 when the key cannot be used, and saves the key and its app on the request for handlers, scope checks and
-// the retry-key store.
+// the retry-key store. Writes also need a live key: test keys may read but never change anything.
 package apikey
 
 import (
@@ -87,6 +87,23 @@ func RequireSecret() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// RequireLive lets a request through only if it was sent with a live key; test keys may read but never change anything.
+func RequireLive() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		caller, _ := Caller(c.Request.Context())
+		if he := kitkey.RequireLive(caller.Key.KeyID); he != nil {
+			httperror.Write(c, he)
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireWrite returns the checks every API key write needs: a secret or agent key, a live key and the named scope.
+func RequireWrite(scope string) gin.HandlersChain {
+	return gin.HandlersChain{RequireSecret(), RequireLive(), RequireScope(scope)}
 }
 
 // WithCaller returns ctx carrying the API key and app a request acts for.

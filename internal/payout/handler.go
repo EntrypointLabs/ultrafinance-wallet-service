@@ -39,7 +39,7 @@ func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.M
 	return func(d httpapi.Deps, r httpapi.Routes) {
 		h := &Handler{svc: svc, caller: caller, deps: d}
 		read := apikey.RequireScope(kitkey.ScopePayoutsRead)
-		write := slices.Clip(append(d.Strict(httpapi.LimitPayout), apikey.RequireSecret(), apikey.RequireScope(kitkey.ScopePayoutsWrite)))
+		write := slices.Clip(append(d.Strict(httpapi.LimitPayout), apikey.RequireWrite(kitkey.ScopePayoutsWrite)...))
 		r.API.POST("/payout-destinations", h.consoleOnly)
 		r.API.GET("/payout-destinations", read, h.listDestinations)
 		r.API.GET("/payout-destinations/:id", read, h.getDestination)
@@ -255,7 +255,7 @@ func (h *Handler) serviceRemoveDestination(c *gin.Context) {
 // @Success 200 {object} PayoutView "Replay of an earlier request"
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
 // @Failure 402 {object} httperror.Response "Treasury or fee revenue too small"
-// @Failure 403 {object} httperror.Response "Key is not a secret key or lacks payouts:write"
+// @Failure 403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks payouts:write"
 // @Failure 409 {object} httperror.Response "Conflicts with the current state"
 // @Failure 422 {object} httperror.Response "Not allowed in the current state"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"

@@ -1,12 +1,14 @@
 // Serves /v1/treasury/deposit-addresses (GET lists, POST makes missing ones behind an Idempotency-Key and an audit
-// event; app and actor come from the CallerOf function passed in) and the read-only internal lookup
-// /internal/v1/apps/:app_id/accounts/:address, which tells routing or vendoring whose customer wallet an address is.
+// event; app and actor come from the CallerOf function passed in) and two read-only internal lookups:
+// /internal/v1/apps/:app_id/accounts/:address, which tells routing or vendoring whose customer wallet an address is,
+// and /internal/v1/apps/:app_id/customer-wallets, which lists the wallets of up to a page of customers for vendoring.
 
 package provisioning
 
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	kitkey "github.com/EntrypointLabs/ultrafinance-kit/apikey"
@@ -52,6 +54,18 @@ type AccountOwnerView struct {
 	Address    string    `json:"address"`
 }
 
+// CustomerWalletView is one active wallet of a customer: its chain family (evm or solana) and its address.
+type CustomerWalletView struct {
+	CustomerID  uuid.UUID `json:"customer_id"`
+	ChainFamily string    `json:"chain_family" example:"evm"`
+	Address     string    `json:"address" example:"0x52908400098527886e0f7030069857d2e4169ee7"`
+}
+
+// CustomerWalletList is the reply of the customer wallet lookup.
+type CustomerWalletList struct {
+	Items []CustomerWalletView `json:"items"`
+}
+
 // handler serves the provisioning routes.
 type handler struct {
 	deps   httpapi.Deps
@@ -64,12 +78,13 @@ func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.M
 	return func(d httpapi.Deps, r httpapi.Routes) {
 		h := handler{deps: d, svc: svc, caller: caller}
 		r.API.GET("/treasury/deposit-addresses", apikey.RequireScope(kitkey.ScopeTreasuryRead), h.depositAddresses)
-		writes := gin.HandlersChain{apikey.RequireSecret(), apikey.RequireScope(kitkey.ScopeTreasuryWrite)}
+		writes := apikey.RequireWrite(kitkey.ScopeTreasuryWrite)
 		if idempotent != nil {
 			writes = append(writes, idempotent)
 		}
 		r.API.POST("/treasury/deposit-addresses", append(writes, h.createDepositAddresses)...)
 		r.Internal.GET("/apps/:app_id/accounts/:address", httpapi.RequireAccountLookup(d), h.accountOwner)
+		r.Internal.GET("/apps/:app_id/customer-wallets", httpapi.RequireVendoringApp(d), h.customerWallets)
 	}
 }
 
@@ -106,7 +121,7 @@ func (h handler) depositAddresses(c *gin.Context) {
 // @Param Idempotency-Key header string true "Retry key"
 // @Success 200 {object} provisioning.DepositAddressList
 // @Failure 401 {object} httperror.Response "Missing or invalid API key"
-// @Failure 403 {object} httperror.Response "Key lacks treasury:write"
+// @Failure 403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks treasury:write"
 // @Router /v1/treasury/deposit-addresses [post]
 func (h handler) createDepositAddresses(c *gin.Context) {
 	caller, err := h.caller(c)
@@ -151,6 +166,53 @@ func (h handler) accountOwner(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, AccountOwnerView{CustomerID: row.CustomerID, Address: row.Address})
+}
+
+// customerWallets lists the active wallets of the customers named in the query, without writing anything.
+// @Summary List customers' wallets
+// @Description For the vendoring service, which adds them to its customer replies so a business can send a wallet's address to trading as account. Lists the active wallets of the named customers of this business, ordered by customer and chain family; a customer with no wallet yet, or of another business, lists none. Read-only.
+// @Tags internal
+// @Produce json
+// @Param app_id path int true "Business id"
+// @Param customer_id query []string true "Customer ids, 1 to 200, repeated" collectionFormat(multi)
+// @Success 200 {object} provisioning.CustomerWalletList
+// @Failure 400 {object} httperror.Response "No customer id, more than 200, or one that is not an id"
+// @Failure 401 {object} httperror.Response "Missing or invalid service token"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Security ServiceAuth
+// @Router /internal/v1/apps/{app_id}/customer-wallets [get]
+func (h handler) customerWallets(c *gin.Context) {
+	caller, ok := httpapi.ServiceCallerFrom(c.Request.Context())
+	if !ok {
+		h.deps.Fail(c, httperror.Forbidden("this service may not do this"))
+		return
+	}
+	raw := c.QueryArray("customer_id")
+	if len(raw) == 0 || len(raw) > httpapi.MaxLimit {
+		h.deps.Fail(c, httperror.BadRequest("customer_id must be given 1 to "+strconv.Itoa(httpapi.MaxLimit)+" times"))
+		return
+	}
+	ids := make([]uuid.UUID, len(raw))
+	for i, s := range raw {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			h.deps.Fail(c, httperror.BadRequest("customer_id must be a customer id"))
+			return
+		}
+		ids[i] = id
+	}
+	rows, err := h.svc.CustomerWallets(c.Request.Context(), caller.AppID, ids)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	out := CustomerWalletList{Items: make([]CustomerWalletView, 0, len(rows))}
+	for _, row := range rows {
+		out.Items = append(out.Items, CustomerWalletView{CustomerID: row.CustomerID, ChainFamily: row.ChainFamily, Address: row.Address})
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // depositList turns stored deposit addresses into the list the API returns.

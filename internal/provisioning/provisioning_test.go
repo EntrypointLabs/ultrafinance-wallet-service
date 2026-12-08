@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -292,12 +293,12 @@ func TestFrozenCustomerIsRefused(t *testing.T) {
 	require.Equal(t, 0, f.privy.creates)
 }
 
-// TestDepositAddressEndpoint checks GET lists without writing, POST makes and audits once, and scopes are enforced.
+// TestDepositAddressEndpoint checks GET lists without writing, POST makes and audits once with a live key, scopes are enforced and a test key may only read.
 func TestDepositAddressEndpoint(t *testing.T) {
 	f := newFixture(t)
 	gin.SetMode(gin.TestMode)
 	deps := httpapi.Deps{DB: f.d.App, Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}
-	key := kitkey.Row{AppID: f.app.AppID, ID: uuid.New(), Scopes: []string{kitkey.ScopeTreasuryRead, kitkey.ScopeTreasuryWrite}}
+	key := kitkey.Row{AppID: f.app.AppID, ID: uuid.New(), KeyID: "uf_sk_live_abcdefghijklmnop", Scopes: []string{kitkey.ScopeTreasuryRead, kitkey.ScopeTreasuryWrite}}
 	caller := func(*gin.Context) (Caller, error) {
 		return Caller{AppID: f.app.AppID, Actor: audit.Actor{Type: audit.ActorAPIKey, ID: key.ID.String()}}, nil
 	}
@@ -320,6 +321,13 @@ func TestDepositAddressEndpoint(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Empty(t, list(w).Items)
 	require.Equal(t, 0, f.privy.creates)
+	testKey := key
+	testKey.KeyID = "uf_sk_test_abcdefghijklmnop"
+	w = serve(http.MethodPost, testKey)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Contains(t, w.Body.String(), kitkey.CodeTestKeyReadOnly)
+	require.Equal(t, 0, f.privy.creates, "the refused test key made no address")
+	require.Equal(t, http.StatusOK, serve(http.MethodGet, testKey).Code)
 	for range 2 {
 		w = serve(http.MethodPost, key)
 		require.Equal(t, http.StatusOK, w.Code)
@@ -567,4 +575,65 @@ func TestAccountOwnerLookup(t *testing.T) {
 	missing(lookup(routing, f.app.AppID, "nope"))
 	require.Equal(t, http.StatusForbidden, lookup(stranger, f.app.AppID, evm).Code)
 	require.Equal(t, http.StatusUnauthorized, lookup(nil, f.app.AppID, evm).Code)
+}
+
+// TestCustomerWalletsLookup checks vendoring lists the active wallets of the customers it names, nothing of another business or a customer without wallets, and that bad ids, routing, other services and missing tokens are refused.
+func TestCustomerWalletsLookup(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	ready, err := f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+	require.NoError(t, err)
+	solAddress, err := f.svc.EnsureCustomerSolana(ctx, f.app.AppID, customer.ID, VenueJupiter)
+	require.NoError(t, err)
+	bare := testdb.Customer(t, f.d.Admin, f.app)
+	other := testdb.App(t, f.d.Admin)
+	otherCustomer := testdb.Customer(t, f.d.Admin, other)
+	_, err = f.svc.EnsureCustomerReady(ctx, other.AppID, otherCustomer.ID)
+	require.NoError(t, err)
+
+	signers, verifier := testdb.ServiceSigners(t, "ultrafinance-vendoring-service", "ultrafinance-routing-service")
+	vendoring, routing := signers[0], signers[1]
+	gin.SetMode(gin.TestMode)
+	deps := httpapi.Deps{DB: f.d.App, Log: zap.NewNop(), Errors: httpapi.NewErrorMapper(), Cfg: config.Config{
+		Vendoring: config.Vendoring{Issuer: "ultrafinance-vendoring-service"},
+		Routing:   config.Routing{Issuer: "ultrafinance-routing-service"},
+	}}
+	r := gin.New()
+	internal := r.Group("/internal/v1", auth.RequireServiceJWT(verifier, "wallet", httpapi.ScopeInternalRead))
+	Module(f.svc, nil, nil)(deps, httpapi.Routes{API: r.Group("/v1"), Admin: r.Group("/admin/v1"), Internal: internal})
+	lookup := func(from *auth.Signer, appID int, ids ...string) *httptest.ResponseRecorder {
+		query := url.Values{"customer_id": ids}
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/internal/v1/apps/%d/customer-wallets?%s", appID, query.Encode()), nil)
+		if from != nil {
+			token, err := from.ServiceTokenWithScopes("wallet", httpapi.ScopeInternalRead)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	w := lookup(vendoring, f.app.AppID, customer.ID.String(), bare.ID.String(), otherCustomer.ID.String())
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var out CustomerWalletList
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Equal(t, []CustomerWalletView{
+		{CustomerID: customer.ID, ChainFamily: familyEVM, Address: ready.Wallet.Address},
+		{CustomerID: customer.ID, ChainFamily: familySolana, Address: solAddress},
+	}, out.Items)
+	w = lookup(vendoring, f.app.AppID, bare.ID.String())
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.JSONEq(t, `{"items":[]}`, w.Body.String())
+	require.Equal(t, http.StatusBadRequest, lookup(vendoring, f.app.AppID).Code)
+	require.Equal(t, http.StatusBadRequest, lookup(vendoring, f.app.AppID, "nope").Code)
+	tooMany := make([]string, httpapi.MaxLimit+1)
+	for i := range tooMany {
+		tooMany[i] = uuid.NewString()
+	}
+	require.Equal(t, http.StatusBadRequest, lookup(vendoring, f.app.AppID, tooMany...).Code)
+	require.Equal(t, http.StatusNotFound, lookup(vendoring, 999999999, customer.ID.String()).Code)
+	require.Equal(t, http.StatusForbidden, lookup(routing, f.app.AppID, customer.ID.String()).Code)
+	require.Equal(t, http.StatusUnauthorized, lookup(nil, f.app.AppID, customer.ID.String()).Code)
 }

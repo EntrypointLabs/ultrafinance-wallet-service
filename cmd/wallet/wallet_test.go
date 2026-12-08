@@ -1,4 +1,4 @@
-// Checks the wiring that decides who may call what: /v1 refuses publishable and unscoped keys, /admin/v1 inactive staff,
+// Checks the wiring that decides who may call what: /v1 refuses publishable and unscoped keys and test keys on every write, /admin/v1 inactive staff,
 // the vendoring routes other services (routing reaches only the account lookup), unknown businesses and writes without
 // wallet:write or a retry key; callers share no retry answer; the login check refuses unsafe roles; every changing route
 // is audited or has a reviewed reason. Needs POSTGRES_TEST_DSN.
@@ -230,6 +230,11 @@ func concrete(path string) string {
 
 // call sends one request with an optional bearer token and returns the status.
 func call(e *gin.Engine, method, path, token string) int {
+	return send(e, method, path, token).Code
+}
+
+// send sends one request with an optional bearer token and returns the recorded answer.
+func send(e *gin.Engine, method, path, token string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", uuid.NewString())
@@ -238,10 +243,10 @@ func call(e *gin.Engine, method, path, token string) int {
 	}
 	w := httptest.NewRecorder()
 	e.ServeHTTP(w, req)
-	return w.Code
+	return w
 }
 
-// TestEveryRouteIsGuarded walks every registered route and checks the key and staff refusals hold on each one.
+// TestEveryRouteIsGuarded walks every registered route and checks the key and staff refusals hold on each one, including that a test key may not write while a live key gets past that check.
 func TestEveryRouteIsGuarded(t *testing.T) {
 	d := testdb.New(t)
 	signer, verifier := staffSigner(t)
@@ -251,6 +256,8 @@ func TestEveryRouteIsGuarded(t *testing.T) {
 	unscoped := apikey.KeyCaller{App: biz, Key: kitkey.Row{AppID: biz.AppID, Kind: kitkey.KindSecret}}
 	pub := router(t, d, apikey.Attach(publishable), verifier)
 	bare := router(t, d, apikey.Attach(unscoped), verifier)
+	tester := router(t, d, apikey.Attach(apikey.KeyCaller{App: biz, Key: kitkey.Row{AppID: biz.AppID, Kind: kitkey.KindSecret, KeyID: "uf_sk_test_abcdefghijklmnop", Scopes: kitkey.Scopes}}), verifier)
+	liveKey := router(t, d, apikey.Attach(apikey.KeyCaller{App: biz, Key: kitkey.Row{AppID: biz.AppID, Kind: kitkey.KindSecret, KeyID: "uf_sk_live_abcdefghijklmnop", Scopes: kitkey.Scopes}}), verifier)
 
 	disabled := testdb.PlatformUser(t, d.Admin, httpapi.StaffAdmin)
 	_, err := d.Admin.ExecContext(context.Background(), "update platform_user set status = 'disabled' where id = ?", disabled.ID)
@@ -260,7 +267,7 @@ func TestEveryRouteIsGuarded(t *testing.T) {
 	disabledToken, err := signer.UserToken(disabled.ID.String(), nil)
 	require.NoError(t, err)
 
-	var v1, admin int
+	var v1, admin, writes int
 	for _, r := range pub.Routes() {
 		path := concrete(r.Path)
 		switch {
@@ -268,6 +275,17 @@ func TestEveryRouteIsGuarded(t *testing.T) {
 			v1++
 			require.Equal(t, http.StatusForbidden, call(pub, r.Method, path, ""), "publishable key reached %s %s", r.Method, r.Path)
 			require.Equal(t, http.StatusForbidden, call(bare, r.Method, path, ""), "key without scope reached %s %s", r.Method, r.Path)
+			if r.Method != http.MethodGet {
+				writes++
+				want := kitkey.CodeTestKeyReadOnly
+				if strings.HasPrefix(r.Path, "/v1/payout-destinations") {
+					want = payout.CodeDestinationConsoleOnly
+				}
+				refused := send(tester, r.Method, path, "")
+				require.Equal(t, http.StatusForbidden, refused.Code, "test key reached %s %s", r.Method, r.Path)
+				require.Contains(t, refused.Body.String(), want, "%s %s", r.Method, r.Path)
+				require.NotContains(t, send(liveKey, r.Method, path, "").Body.String(), kitkey.CodeTestKeyReadOnly, "live key refused on %s %s", r.Method, r.Path)
+			}
 		case strings.HasPrefix(r.Path, "/admin/v1/"):
 			admin++
 			require.Equal(t, http.StatusForbidden, call(pub, r.Method, path, strangerToken), "stranger reached %s %s", r.Method, r.Path)
@@ -275,6 +293,7 @@ func TestEveryRouteIsGuarded(t *testing.T) {
 		}
 	}
 	require.Positive(t, v1)
+	require.Equal(t, 8, writes, "the /v1 writes: allocations, deallocations, deposit addresses, payouts, two payout destination routes and two reward routes")
 	require.Positive(t, admin)
 
 	engineer := testdb.PlatformUser(t, d.Admin, httpapi.StaffEngineer)

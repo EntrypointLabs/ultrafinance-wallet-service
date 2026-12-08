@@ -35,7 +35,7 @@ type handler struct {
 func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc) httpapi.Module {
 	return func(d httpapi.Deps, r httpapi.Routes) {
 		h := handler{deps: d, svc: svc, caller: caller}
-		writes := gin.HandlersChain{apikey.RequireSecret(), apikey.RequireScope(kitkey.ScopeAllocationsWrite)}
+		writes := apikey.RequireWrite(kitkey.ScopeAllocationsWrite)
 		if idempotent != nil {
 			writes = append(writes, idempotent)
 		}
@@ -57,6 +57,7 @@ func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc
 // @Success  201 {object} movement.View
 // @Success  200 {object} movement.View "Replay of an earlier request"
 // @Failure  402 {object} httperror.Response "Treasury too small"
+// @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write"
 // @Security APIKeyAuth
 // @Router   /v1/customers/{id}/allocations [post]
 func (h handler) allocate(c *gin.Context) {
@@ -74,6 +75,7 @@ func (h handler) allocate(c *gin.Context) {
 // @Param    body body AmountBody true "Amount in base units and the venue, hyperliquid by default"
 // @Success  201 {object} movement.View
 // @Success  200 {object} movement.View "Replay of an earlier request"
+// @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write"
 // @Failure  422 {object} httperror.Response "Not withdrawable or not allocated"
 // @Security APIKeyAuth
 // @Router   /v1/customers/{id}/deallocations [post]

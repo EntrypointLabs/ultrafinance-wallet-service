@@ -33,7 +33,7 @@ type handler struct {
 func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc) httpapi.Module {
 	return func(d httpapi.Deps, r httpapi.Routes) {
 		h := handler{deps: d, svc: svc, caller: caller}
-		writes := gin.HandlersChain{apikey.RequireSecret(), apikey.RequireScope(kitkey.ScopeReferralWrite)}
+		writes := apikey.RequireWrite(kitkey.ScopeReferralWrite)
 		if idempotent != nil {
 			writes = append(writes, idempotent)
 		}
@@ -249,6 +249,7 @@ func (h handler) get(c *gin.Context) {
 // @Param    id path string true "Reward id"
 // @Param    Idempotency-Key header string true "Retry key"
 // @Success  200 {object} Reward
+// @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks referral:write"
 // @Failure  409 {object} httperror.Response "No longer cancellable"
 // @Security APIKeyAuth
 // @Router   /v1/referral-rewards/{id}/cancel [post]
@@ -282,6 +283,7 @@ func (h handler) cancel(c *gin.Context) {
 // @Param    Idempotency-Key header string true "Retry key"
 // @Param    body body MarkPaidBody false "The business's own payment reference"
 // @Success  200 {object} Reward
+// @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks referral:write"
 // @Failure  409 {object} httperror.Response "Not released to the business"
 // @Security APIKeyAuth
 // @Router   /v1/referral-rewards/{id}/paid [post]

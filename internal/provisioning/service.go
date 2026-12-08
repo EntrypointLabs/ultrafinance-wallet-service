@@ -375,6 +375,18 @@ func (s *Service) WalletOwner(ctx context.Context, appID int, address string) (m
 	return row, store.Wrap(err)
 }
 
+// CustomerWallets returns the active wallets of the given customers of a business, ordered by customer and chain family.
+func (s *Service) CustomerWallets(ctx context.Context, appID int, customerIDs []uuid.UUID) ([]model.CustomerWallet, error) {
+	var rows []model.CustomerWallet
+	err := s.db.NewSelect().Model(&rows).Column("customer_id", "chain_family", "address").
+		Where("app_id = ?", appID).
+		Where("customer_id in (?)", bun.List(customerIDs)).
+		Where("status = 'active'").
+		Order("customer_id", "chain_family").
+		Scan(ctx)
+	return rows, err
+}
+
 // addressFamily names the chain family an address is written for: a 0x-prefixed hex address is EVM, a base58 public key Solana.
 func addressFamily(address string) (string, bool) {
 	if len(address) == 2+2*common.AddressLength && common.IsHexAddress(address) {

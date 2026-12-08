@@ -736,6 +736,24 @@ definitions:
       customer_id:
         type: string
     type: object
+  provisioning.CustomerWalletList:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/provisioning.CustomerWalletView'
+        type: array
+    type: object
+  provisioning.CustomerWalletView:
+    properties:
+      address:
+        example: 0x52908400098527886e0f7030069857d2e4169ee7
+        type: string
+      chain_family:
+        example: evm
+        type: string
+      customer_id:
+        type: string
+    type: object
   provisioning.DepositAddressList:
     properties:
       items:
@@ -3558,6 +3576,59 @@ paths:
       summary: Find the customer behind a wallet address
       tags:
       - internal
+  /internal/v1/apps/{app_id}/customer-wallets:
+    get:
+      description: For the vendoring service, which adds them to its customer replies
+        so a business can send a wallet's address to trading as account. Lists the
+        active wallets of the named customers of this business, ordered by customer
+        and chain family; a customer with no wallet yet, or of another business, lists
+        none. Read-only.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - collectionFormat: multi
+        description: Customer ids, 1 to 200, repeated
+        in: query
+        items:
+          type: string
+        name: customer_id
+        required: true
+        type: array
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/provisioning.CustomerWalletList'
+        "400":
+          description: No customer id, more than 200, or one that is not an id
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid service token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: List customers' wallets
+      tags:
+      - internal
   /internal/v1/apps/{app_id}/customers/{id}/hyperliquid/sign:
     post:
       consumes:
@@ -4225,6 +4296,11 @@ paths:
           description: Treasury too small
           schema:
             $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Key is not a secret key, is a test key (test_key_read_only)
+            or lacks allocations:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
       security:
       - APIKeyAuth: []
       summary: Allocate to a customer
@@ -4282,6 +4358,11 @@ paths:
           description: Created
           schema:
             $ref: '#/definitions/movement.View'
+        "403":
+          description: Key is not a secret key, is a test key (test_key_read_only)
+            or lacks allocations:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
         "422":
           description: Not withdrawable or not allocated
           schema:
@@ -4614,7 +4695,8 @@ paths:
           schema:
             $ref: '#/definitions/httperror.Response'
         "403":
-          description: Key is not a secret key or lacks payouts:write
+          description: Key is not a secret key, is a test key (test_key_read_only)
+            or lacks payouts:write
           schema:
             $ref: '#/definitions/httperror.Response'
         "409":
@@ -4758,6 +4840,11 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/referral.Reward'
+        "403":
+          description: Key is not a secret key, is a test key (test_key_read_only)
+            or lacks referral:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
         "409":
           description: No longer cancellable
           schema:
@@ -4796,6 +4883,11 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/referral.Reward'
+        "403":
+          description: Key is not a secret key, is a test key (test_key_read_only)
+            or lacks referral:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
         "409":
           description: Not released to the business
           schema:
@@ -4927,7 +5019,8 @@ paths:
           schema:
             $ref: '#/definitions/httperror.Response'
         "403":
-          description: Key lacks treasury:write
+          description: Key is not a secret key, is a test key (test_key_read_only)
+            or lacks treasury:write
           schema:
             $ref: '#/definitions/httperror.Response'
       security:

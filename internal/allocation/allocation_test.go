@@ -530,7 +530,7 @@ func TestSameKeyFromReplicas(t *testing.T) {
 	testdb.LedgerBalanced(t, e.d)
 }
 
-// TestRoutes drives the allocation and balance routes over HTTP with a fixed caller.
+// TestRoutes drives the allocation and balance routes over HTTP with a fixed live caller, and checks publishable and test keys may not allocate.
 func TestRoutes(t *testing.T) {
 	e := setup(t, 100*usdc)
 	gin.SetMode(gin.TestMode)
@@ -539,10 +539,14 @@ func TestRoutes(t *testing.T) {
 	caller := func(*gin.Context) (movement.Caller, error) {
 		return movement.Caller{AppID: e.app.AppID, Actor: audit.Actor{Type: audit.ActorAPIKey, ID: "k"}}, nil
 	}
-	key := kitkey.Row{AppID: e.app.AppID, Kind: kitkey.KindSecret, Scopes: []string{kitkey.ScopeAllocationsWrite, kitkey.ScopeTreasuryRead}}
+	key := kitkey.Row{AppID: e.app.AppID, Kind: kitkey.KindSecret, KeyID: "uf_sk_live_abcdefghijklmnop", Scopes: []string{kitkey.ScopeAllocationsWrite, kitkey.ScopeTreasuryRead}}
 	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key}))})
 	public := gin.New()
 	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: public.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: kitkey.Row{Kind: kitkey.KindPublishable, Scopes: kitkey.Scopes}}))})
+	testKey := key
+	testKey.KeyID = "uf_sk_test_abcdefghijklmnop"
+	tester := gin.New()
+	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: tester.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: testKey}))})
 	path := "/v1/customers/" + e.customer.ID.String()
 	send := func(method, url, key, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, url, strings.NewReader(body))
@@ -557,6 +561,18 @@ func TestRoutes(t *testing.T) {
 	refused := httptest.NewRecorder()
 	public.ServeHTTP(refused, httptest.NewRequest(http.MethodPost, path+"/allocations", strings.NewReader(`{"amount":"2000000"}`)))
 	require.Equal(t, http.StatusForbidden, refused.Code)
+	for _, action := range []string{"/allocations", "/deallocations"} {
+		refused = httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path+action, strings.NewReader(`{"amount":"2000000"}`))
+		req.Header.Set("Idempotency-Key", "t-"+action)
+		tester.ServeHTTP(refused, req)
+		require.Equal(t, http.StatusForbidden, refused.Code, action)
+		require.Contains(t, refused.Body.String(), kitkey.CodeTestKeyReadOnly, action)
+	}
+	read := httptest.NewRecorder()
+	tester.ServeHTTP(read, httptest.NewRequest(http.MethodGet, path+"/balance", nil))
+	require.Equal(t, http.StatusOK, read.Code, "a test key may still read")
+	require.Contains(t, read.Body.String(), `"allocated":"0"`, "the refused test key allocated nothing")
 	require.Equal(t, http.StatusBadRequest, send(http.MethodPost, path+"/allocations", "", `{"amount":"2000000"}`).Code)
 	require.Equal(t, http.StatusCreated, send(http.MethodPost, path+"/allocations", "h1", `{"amount":"2000000"}`).Code)
 	require.Equal(t, http.StatusOK, send(http.MethodPost, path+"/allocations", "h1", `{"amount":"2000000"}`).Code)

@@ -3233,6 +3233,81 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/apps/{app_id}/customer-wallets": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring service, which adds them to its customer replies so a business can send a wallet's address to trading as account. Lists the active wallets of the named customers of this business, ordered by customer and chain family; a customer with no wallet yet, or of another business, lists none. Read-only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List customers' wallets",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Customer ids, 1 to 200, repeated",
+                        "name": "customer_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/provisioning.CustomerWalletList"
+                        }
+                    },
+                    "400": {
+                        "description": "No customer id, more than 200, or one that is not an id",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid service token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/apps/{app_id}/customers/{id}/hyperliquid/sign": {
             "post": {
                 "security": [
@@ -4166,6 +4241,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
+                    },
+                    "403": {
+                        "description": "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
                     }
                 }
             }
@@ -4256,6 +4337,12 @@ const docTemplate = `{
                         "description": "Created",
                         "schema": {
                             "$ref": "#/definitions/movement.View"
+                        }
+                    },
+                    "403": {
+                        "description": "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
                         }
                     },
                     "422": {
@@ -4770,7 +4857,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Key is not a secret key or lacks payouts:write",
+                        "description": "Key is not a secret key, is a test key (test_key_read_only) or lacks payouts:write",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4993,6 +5080,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/referral.Reward"
                         }
                     },
+                    "403": {
+                        "description": "Key is not a secret key, is a test key (test_key_read_only) or lacks referral:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
                     "409": {
                         "description": "No longer cancellable",
                         "schema": {
@@ -5049,6 +5142,12 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/referral.Reward"
+                        }
+                    },
+                    "403": {
+                        "description": "Key is not a secret key, is a test key (test_key_read_only) or lacks referral:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
                         }
                     },
                     "409": {
@@ -5250,7 +5349,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "Key lacks treasury:write",
+                        "description": "Key is not a secret key, is a test key (test_key_read_only) or lacks treasury:write",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -6442,6 +6541,33 @@ const docTemplate = `{
             "properties": {
                 "address": {
                     "type": "string"
+                },
+                "customer_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "provisioning.CustomerWalletList": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/provisioning.CustomerWalletView"
+                    }
+                }
+            }
+        },
+        "provisioning.CustomerWalletView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string",
+                    "example": "0x52908400098527886e0f7030069857d2e4169ee7"
+                },
+                "chain_family": {
+                    "type": "string",
+                    "example": "evm"
                 },
                 "customer_id": {
                     "type": "string"
