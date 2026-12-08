@@ -211,7 +211,7 @@ func (s *Service) sendBank(ctx context.Context, p model.Payout) error {
 		return err
 	}
 	return store.InTx(ctx, s.db, func(ctx context.Context, tx bun.Tx) error {
-		cur, ok, err := lockPayout(ctx, tx, p.AppID, p.ID, statusSending)
+		cur, ok, err := waitPayout(ctx, tx, p.AppID, p.ID, statusSending)
 		if err != nil || !ok || cur.FiatTransferID != nil {
 			return err
 		}
@@ -235,7 +235,7 @@ func (s *Service) rejectBank(ctx context.Context, p model.Payout, call model.Pro
 		if err := providercall.MarkFailed(ctx, tx, call, rejected); err != nil {
 			return err
 		}
-		cur, ok, err := lockPayout(ctx, tx, p.AppID, p.ID, statusSending)
+		cur, ok, err := waitPayout(ctx, tx, p.AppID, p.ID, statusSending)
 		if err != nil || !ok || cur.FiatTransferID != nil {
 			return err
 		}

@@ -190,9 +190,19 @@ func listPayouts(ctx context.Context, db bun.IDB, appID int, page store.Page) ([
 
 // lockPayout locks one payout that is still in one of the given statuses; found is false when it is not, or another worker holds it.
 func lockPayout(ctx context.Context, db bun.IDB, appID int, id uuid.UUID, statuses ...string) (model.Payout, bool, error) {
+	return selectPayoutFor(ctx, db, "update skip locked", appID, id, statuses)
+}
+
+// waitPayout locks one payout that is still in one of the given statuses, waiting for any other worker holding it; found is false when it is not in them.
+func waitPayout(ctx context.Context, db bun.IDB, appID int, id uuid.UUID, statuses ...string) (model.Payout, bool, error) {
+	return selectPayoutFor(ctx, db, "update", appID, id, statuses)
+}
+
+// selectPayoutFor reads one payout in one of the given statuses under the given row lock.
+func selectPayoutFor(ctx context.Context, db bun.IDB, lock string, appID int, id uuid.UUID, statuses []string) (model.Payout, bool, error) {
 	var row model.Payout
 	err := db.NewSelect().Model(&row).Where("app_id = ?", appID).Where("id = ?", id).
-		Where("status in (?)", bun.In(statuses)).For("update skip locked").Scan(ctx)
+		Where("status in (?)", bun.In(statuses)).For(lock).Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, false, nil
 	}
