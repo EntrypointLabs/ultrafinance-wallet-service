@@ -48,7 +48,7 @@ func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc
 // allocate gives a customer money from the treasury and queues the transfer to their account on the venue.
 //
 // @Summary  Allocate to a customer
-// @Description  Moves USDC from your treasury to a customer and queues the transfer to their account on the venue. amount is in USDC base units, and venue defaults to hyperliquid. Needs a live secret key with allocations:write and an Idempotency-Key; a replay returns the first response with 200.
+// @Description  Moves USDC from your treasury to a customer and queues the transfer to their account on the venue. amount is in USDC base units, and venue defaults to hyperliquid. Needs a live secret key with allocations:write and an Idempotency-Key. A replay within 24 hours returns the stored 201 response with the header Idempotent-Replayed: true; after that the same key answers 200 with the same movement.
 // @Tags     allocations
 // @Accept   json
 // @Produce  json
@@ -56,7 +56,7 @@ func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc
 // @Param    Idempotency-Key header string true "Retry key"
 // @Param    body body AmountBody true "Amount in base units and the venue, hyperliquid by default"
 // @Success  201 {object} movement.View
-// @Success  200 {object} movement.View "Replay of an earlier request"
+// @Success  200 {object} movement.View "Same key after its stored response expired"
 // @Failure  402 {object} httperror.Response "Treasury too small"
 // @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write"
 // @Security APIKeyAuth
@@ -68,7 +68,7 @@ func (h handler) allocate(c *gin.Context) {
 // deallocate takes money back from a customer to the treasury.
 //
 // @Summary  Deallocate from a customer
-// @Description  Moves USDC from a customer back to your treasury. Answers 422 when the amount is not withdrawable or was never allocated. Needs a live secret key with allocations:write and an Idempotency-Key; a replay returns the first response with 200.
+// @Description  Moves USDC from a customer back to your treasury. Answers 422 when the amount is not withdrawable or was never allocated. Needs a live secret key with allocations:write and an Idempotency-Key. A replay within 24 hours returns the stored 201 response with the header Idempotent-Replayed: true; after that the same key answers 200 with the same movement.
 // @Tags     allocations
 // @Accept   json
 // @Produce  json
@@ -76,7 +76,7 @@ func (h handler) allocate(c *gin.Context) {
 // @Param    Idempotency-Key header string true "Retry key"
 // @Param    body body AmountBody true "Amount in base units and the venue, hyperliquid by default"
 // @Success  201 {object} movement.View
-// @Success  200 {object} movement.View "Replay of an earlier request"
+// @Success  200 {object} movement.View "Same key after its stored response expired"
 // @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write"
 // @Failure  422 {object} httperror.Response "Not withdrawable or not allocated"
 // @Security APIKeyAuth
