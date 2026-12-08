@@ -3240,7 +3240,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring service, which adds them to its customer replies so a business can send a wallet's address to trading as account. Lists the active wallets of the named customers of this business, ordered by customer and chain family; a customer with no wallet yet, or of another business, lists none. Read-only.",
+                "description": "For the vendoring service, which adds them to its customer responses so a business can send a wallet's address to trading as account. Lists the active wallets of the named customers of this business, ordered by customer and chain family; a customer with no wallet yet, or of another business, lists none. Read-only.",
                 "produces": [
                     "application/json"
                 ],
@@ -3504,7 +3504,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. Same paging and reply as GET /v1/payout-destinations. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "description": "For the vendoring console. Same paging and response as GET /v1/payout-destinations. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -3721,7 +3721,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. Same paging and reply as GET /v1/payouts. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "description": "For the vendoring console. Same paging and response as GET /v1/payouts. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -3779,7 +3779,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. Same filters and reply as GET /v1/referral-rewards. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "description": "For the vendoring console. Same filters and response as GET /v1/referral-rewards. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -3855,7 +3855,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. Same rules and reply as POST /v1/referral-rewards/{id}/cancel. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
+                "description": "For the vendoring console. Same rules and response as POST /v1/referral-rewards/{id}/cancel. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
                 "produces": [
                     "application/json"
                 ],
@@ -3921,7 +3921,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. Same rules and reply as POST /v1/referral-rewards/{id}/paid. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
+                "description": "For the vendoring console. Same rules and response as POST /v1/referral-rewards/{id}/paid. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3998,7 +3998,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. Same reply as GET /v1/treasury. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "description": "For the vendoring console. Same response as GET /v1/treasury. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -4188,6 +4188,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Moves USDC from your treasury to a customer and queues the transfer to their account on the venue. amount is in USDC base units, and venue defaults to hyperliquid. Needs a live secret key with allocations:write and an Idempotency-Key; a replay returns the first response with 200.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4258,6 +4259,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Returns what you have allocated to a customer and what sits in their account on the venue. Needs treasury:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -4291,6 +4293,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Moves USDC from a customer back to your treasury. Answers 422 when the amount is not withdrawable or was never allocated. Needs a live secret key with allocations:write and an Idempotency-Key; a replay returns the first response with 200.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4488,6 +4491,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Lists your app's fund movements, newest first. Pass customer_id to see one customer's. Needs movements:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -4532,6 +4536,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Returns one of your app's movements with every leg attempt. Needs movements:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -4565,6 +4570,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Lists the payout destinations added in the console. Needs payouts:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -4656,6 +4662,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Returns one payout destination. Needs payouts:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -4748,6 +4755,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Lists your app's payouts. Needs payouts:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -4890,6 +4898,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Returns one payout. Needs payouts:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -5010,6 +5019,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Returns one referral reward. Needs referral:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -5166,6 +5176,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
+                "description": "Lists your app's signature records, your customers' trades included, newest first. Filter by customer, wallet, purpose, outcome or time. Needs movements:read.",
                 "produces": [
                     "application/json"
                 ],

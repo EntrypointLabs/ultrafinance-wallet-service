@@ -76,7 +76,7 @@ func (h *Handler) consoleOnly(c *gin.Context) {
 
 // serviceListDestinations handles GET /internal/v1/apps/{app_id}/payout-destinations.
 // @Summary List a business's payout destinations (service)
-// @Description For the vendoring console. Same paging and reply as GET /v1/payout-destinations. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Description For the vendoring console. Same paging and response as GET /v1/payout-destinations. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
 // @Tags internal
 // @Produce json
 // @Security ServiceAuth
@@ -93,7 +93,7 @@ func (h *Handler) serviceListDestinations(c *gin.Context) {
 
 // serviceListPayouts handles GET /internal/v1/apps/{app_id}/payouts.
 // @Summary List a business's payouts (service)
-// @Description For the vendoring console. Same paging and reply as GET /v1/payouts. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Description For the vendoring console. Same paging and response as GET /v1/payouts. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
 // @Tags internal
 // @Produce json
 // @Security ServiceAuth
@@ -148,6 +148,7 @@ func (h *Handler) serviceCreateDestination(c *gin.Context) {
 
 // listDestinations handles GET /v1/payout-destinations.
 // @Summary List payout destinations
+// @Description Lists the payout destinations added in the console. Needs payouts:read.
 // @Tags payouts
 // @Produce json
 // @Security APIKeyAuth
@@ -179,6 +180,7 @@ func (h *Handler) listDestinations(c *gin.Context) {
 
 // getDestination handles GET /v1/payout-destinations/{id}.
 // @Summary Get a payout destination
+// @Description Returns one payout destination. Needs payouts:read.
 // @Tags payouts
 // @Produce json
 // @Security APIKeyAuth
@@ -281,6 +283,7 @@ func (h *Handler) createPayout(c *gin.Context) {
 
 // listPayouts handles GET /v1/payouts.
 // @Summary List payouts
+// @Description Lists your app's payouts. Needs payouts:read.
 // @Tags payouts
 // @Produce json
 // @Security APIKeyAuth
@@ -312,6 +315,7 @@ func (h *Handler) listPayouts(c *gin.Context) {
 
 // getPayout handles GET /v1/payouts/{id}.
 // @Summary Get a payout
+// @Description Returns one payout. Needs payouts:read.
 // @Tags payouts
 // @Produce json
 // @Security APIKeyAuth

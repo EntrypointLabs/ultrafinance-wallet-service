@@ -48,6 +48,7 @@ func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc
 // allocate gives a customer money from the treasury and queues the transfer to their account on the venue.
 //
 // @Summary  Allocate to a customer
+// @Description  Moves USDC from your treasury to a customer and queues the transfer to their account on the venue. amount is in USDC base units, and venue defaults to hyperliquid. Needs a live secret key with allocations:write and an Idempotency-Key; a replay returns the first response with 200.
 // @Tags     allocations
 // @Accept   json
 // @Produce  json
@@ -67,6 +68,7 @@ func (h handler) allocate(c *gin.Context) {
 // deallocate takes money back from a customer to the treasury.
 //
 // @Summary  Deallocate from a customer
+// @Description  Moves USDC from a customer back to your treasury. Answers 422 when the amount is not withdrawable or was never allocated. Needs a live secret key with allocations:write and an Idempotency-Key; a replay returns the first response with 200.
 // @Tags     allocations
 // @Accept   json
 // @Produce  json
@@ -114,6 +116,7 @@ func (h handler) write(c *gin.Context, op func(ctx context.Context, r Request) (
 // balance returns what the business has allocated to a customer and what sits in their venue account.
 //
 // @Summary  Customer balance
+// @Description  Returns what you have allocated to a customer and what sits in their account on the venue. Needs treasury:read.
 // @Tags     allocations
 // @Produce  json
 // @Param    id path string true "Customer id"

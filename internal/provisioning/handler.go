@@ -170,7 +170,7 @@ func (h handler) accountOwner(c *gin.Context) {
 
 // customerWallets lists the active wallets of the customers named in the query, without writing anything.
 // @Summary List customers' wallets
-// @Description For the vendoring service, which adds them to its customer replies so a business can send a wallet's address to trading as account. Lists the active wallets of the named customers of this business, ordered by customer and chain family; a customer with no wallet yet, or of another business, lists none. Read-only.
+// @Description For the vendoring service, which adds them to its customer responses so a business can send a wallet's address to trading as account. Lists the active wallets of the named customers of this business, ordered by customer and chain family; a customer with no wallet yet, or of another business, lists none. Read-only.
 // @Tags internal
 // @Produce json
 // @Param app_id path int true "Business id"

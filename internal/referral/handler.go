@@ -133,7 +133,7 @@ func (h handler) staffList(c *gin.Context) {
 // serviceList returns one page of a business's rewards for another backend service.
 //
 // @Summary  List a business's referral rewards (service)
-// @Description For the vendoring console. Same filters and reply as GET /v1/referral-rewards. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Description For the vendoring console. Same filters and response as GET /v1/referral-rewards. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
 // @Tags     internal
 // @Produce  json
 // @Param    app_id path int true "Business id"
@@ -154,7 +154,7 @@ func (h handler) serviceList(c *gin.Context) {
 // serviceCancel cancels a business's reward still in its holding period for another backend service.
 //
 // @Summary  Cancel a business's referral reward (service)
-// @Description For the vendoring console. Same rules and reply as POST /v1/referral-rewards/{id}/cancel. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.
+// @Description For the vendoring console. Same rules and response as POST /v1/referral-rewards/{id}/cancel. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.
 // @Tags     internal
 // @Produce  json
 // @Param    app_id path int true "Business id"
@@ -173,7 +173,7 @@ func (h handler) serviceCancel(c *gin.Context) {
 // serviceMarkPaid records for another backend service that the business paid a reward released to it.
 //
 // @Summary  Mark a business's referral reward paid (service)
-// @Description For the vendoring console. Same rules and reply as POST /v1/referral-rewards/{id}/paid. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.
+// @Description For the vendoring console. Same rules and response as POST /v1/referral-rewards/{id}/paid. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.
 // @Tags     internal
 // @Accept   json
 // @Produce  json
@@ -214,6 +214,7 @@ func (h handler) respondList(c *gin.Context, appID int) {
 // get returns one reward.
 //
 // @Summary  Get a referral reward
+// @Description  Returns one referral reward. Needs referral:read.
 // @Tags     referrals
 // @Produce  json
 // @Param    id path string true "Reward id"

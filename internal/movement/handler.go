@@ -48,6 +48,7 @@ func Module(caller CallerFunc) httpapi.Module {
 // list returns a page of the app's movements, newest first.
 //
 // @Summary  List movements
+// @Description  Lists your app's fund movements, newest first. Pass customer_id to see one customer's. Needs movements:read.
 // @Tags     movements
 // @Produce  json
 // @Param    customer_id query string false "Only this customer's movements"
@@ -89,6 +90,7 @@ func (h handler) list(c *gin.Context) {
 // get returns one of the app's movements with every leg attempt.
 //
 // @Summary  Get a movement
+// @Description  Returns one of your app's movements with every leg attempt. Needs movements:read.
 // @Tags     movements
 // @Produce  json
 // @Param    id path string true "Movement id"

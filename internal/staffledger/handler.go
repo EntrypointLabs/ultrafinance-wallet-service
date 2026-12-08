@@ -529,7 +529,7 @@ func (h handler) treasury(c *gin.Context) {
 
 // serviceTreasury shows one business's balances to another backend service.
 // @Summary Treasury balances of a business (service)
-// @Description For the vendoring console. Same reply as GET /v1/treasury. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Description For the vendoring console. Same response as GET /v1/treasury. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
 // @Tags internal
 // @Produce json
 // @Security ServiceAuth

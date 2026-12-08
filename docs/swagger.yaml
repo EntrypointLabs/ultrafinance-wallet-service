@@ -3578,7 +3578,7 @@ paths:
       - internal
   /internal/v1/apps/{app_id}/customer-wallets:
     get:
-      description: For the vendoring service, which adds them to its customer replies
+      description: For the vendoring service, which adds them to its customer responses
         so a business can send a wallet's address to trading as account. Lists the
         active wallets of the named customers of this business, ordered by customer
         and chain family; a customer with no wallet yet, or of another business, lists
@@ -3796,7 +3796,7 @@ paths:
       - internal
   /internal/v1/apps/{app_id}/payout-destinations:
     get:
-      description: For the vendoring console. Same paging and reply as GET /v1/payout-destinations.
+      description: For the vendoring console. Same paging and response as GET /v1/payout-destinations.
         Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
       parameters:
       - description: Business id
@@ -3946,7 +3946,7 @@ paths:
       - internal
   /internal/v1/apps/{app_id}/payouts:
     get:
-      description: For the vendoring console. Same paging and reply as GET /v1/payouts.
+      description: For the vendoring console. Same paging and response as GET /v1/payouts.
         Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
       parameters:
       - description: Business id
@@ -3984,7 +3984,7 @@ paths:
       - internal
   /internal/v1/apps/{app_id}/referral-rewards:
     get:
-      description: For the vendoring console. Same filters and reply as GET /v1/referral-rewards.
+      description: For the vendoring console. Same filters and response as GET /v1/referral-rewards.
         Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
       parameters:
       - description: Business id
@@ -4034,7 +4034,7 @@ paths:
       - internal
   /internal/v1/apps/{app_id}/referral-rewards/{id}/cancel:
     post:
-      description: For the vendoring console. Same rules and reply as POST /v1/referral-rewards/{id}/cancel.
+      description: For the vendoring console. Same rules and response as POST /v1/referral-rewards/{id}/cancel.
         Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write
         and an Idempotency-Key.
       parameters:
@@ -4081,7 +4081,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: For the vendoring console. Same rules and reply as POST /v1/referral-rewards/{id}/paid.
+      description: For the vendoring console. Same rules and response as POST /v1/referral-rewards/{id}/paid.
         Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write
         and an Idempotency-Key.
       parameters:
@@ -4131,7 +4131,7 @@ paths:
       - internal
   /internal/v1/apps/{app_id}/treasury:
     get:
-      description: For the vendoring console. Same reply as GET /v1/treasury. Needs
+      description: For the vendoring console. Same response as GET /v1/treasury. Needs
         a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
       parameters:
       - description: Business id
@@ -4264,6 +4264,10 @@ paths:
     post:
       consumes:
       - application/json
+      description: Moves USDC from your treasury to a customer and queues the transfer
+        to their account on the venue. amount is in USDC base units, and venue defaults
+        to hyperliquid. Needs a live secret key with allocations:write and an Idempotency-Key;
+        a replay returns the first response with 200.
       parameters:
       - description: Customer id
         in: path
@@ -4308,6 +4312,8 @@ paths:
       - allocations
   /v1/customers/{id}/balance:
     get:
+      description: Returns what you have allocated to a customer and what sits in
+        their account on the venue. Needs treasury:read.
       parameters:
       - description: Customer id
         in: path
@@ -4330,6 +4336,10 @@ paths:
     post:
       consumes:
       - application/json
+      description: Moves USDC from a customer back to your treasury. Answers 422 when
+        the amount is not withdrawable or was never allocated. Needs a live secret
+        key with allocations:write and an Idempotency-Key; a replay returns the first
+        response with 200.
       parameters:
       - description: Customer id
         in: path
@@ -4457,6 +4467,8 @@ paths:
       - ledger
   /v1/movements:
     get:
+      description: Lists your app's fund movements, newest first. Pass customer_id
+        to see one customer's. Needs movements:read.
       parameters:
       - description: Only this customer's movements
         in: query
@@ -4484,6 +4496,8 @@ paths:
       - movements
   /v1/movements/{id}:
     get:
+      description: Returns one of your app's movements with every leg attempt. Needs
+        movements:read.
       parameters:
       - description: Movement id
         in: path
@@ -4504,6 +4518,7 @@ paths:
       - movements
   /v1/payout-destinations:
     get:
+      description: Lists the payout destinations added in the console. Needs payouts:read.
       parameters:
       - description: Page size, 1 to 200
         in: query
@@ -4587,6 +4602,7 @@ paths:
       tags:
       - payouts
     get:
+      description: Returns one payout destination. Needs payouts:read.
       parameters:
       - description: Payout destination id
         in: path
@@ -4623,6 +4639,7 @@ paths:
       - payouts
   /v1/payouts:
     get:
+      description: Lists your app's payouts. Needs payouts:read.
       parameters:
       - description: Page size, 1 to 200
         in: query
@@ -4718,6 +4735,7 @@ paths:
       - payouts
   /v1/payouts/{id}:
     get:
+      description: Returns one payout. Needs payouts:read.
       parameters:
       - description: Payout id
         in: path
@@ -4796,6 +4814,7 @@ paths:
       - referrals
   /v1/referral-rewards/{id}:
     get:
+      description: Returns one referral reward. Needs referral:read.
       parameters:
       - description: Reward id
         in: path
@@ -4899,6 +4918,9 @@ paths:
       - referrals
   /v1/signatures:
     get:
+      description: Lists your app's signature records, your customers' trades included,
+        newest first. Filter by customer, wallet, purpose, outcome or time. Needs
+        movements:read.
       parameters:
       - description: Only this customer
         in: query

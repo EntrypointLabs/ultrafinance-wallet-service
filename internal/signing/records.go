@@ -158,6 +158,7 @@ func (h recordHandler) staffList(c *gin.Context) {
 // appList returns a page of the calling business's signature records, its customers' trades included, newest first.
 //
 // @Summary  List signature records
+// @Description  Lists your app's signature records, your customers' trades included, newest first. Filter by customer, wallet, purpose, outcome or time. Needs movements:read.
 // @Tags     signatures
 // @Produce  json
 // @Param    customer_id query string false "Only this customer"
