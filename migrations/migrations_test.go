@@ -1,7 +1,7 @@
 // Starts five replicas of the wallet service's migrate step against a database that has only the vendoring
 // migrations, all at once, and checks every replica succeeds, each file is recorded once and the seed is in place.
-// Also checks the write guards the runtime role cannot get past, that the signature record is append-only for
-// every role, and the ledger functions' search path.
+// Also checks the write guards the runtime role cannot get past, the trading policy grants, that the
+// signature record is append-only for every role, and the ledger functions' search path.
 
 package migrations_test
 
@@ -85,6 +85,28 @@ func TestRuntimeWriteGuards(t *testing.T) {
 	require.ErrorContains(t, err, "is confirmed")
 	_, err = d.App.ExecContext(ctx, "update onchain_transfer set app_id = ? where id = ?", other.AppID, transfer)
 	require.ErrorContains(t, err, "already belongs to app")
+}
+
+// TestTradingPolicyGrants checks the runtime role reads the trading policy and a market's asset class and cannot write the policy.
+func TestTradingPolicyGrants(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	app := testdb.App(t, d.Admin)
+
+	testdb.TradingPolicy(t, d.Admin, app.AppID, map[string]any{"max_leverage": 20})
+	var leverage string
+	require.NoError(t, d.App.QueryRowContext(ctx, "select max_leverage::text from app_trading_policy where app_id = ?", app.AppID).Scan(&leverage))
+	require.Equal(t, "20.0", leverage)
+	_, err := d.App.ExecContext(ctx, "update app_trading_policy set max_leverage = 1 where app_id = ?", app.AppID)
+	require.ErrorContains(t, err, "permission denied")
+	_, err = d.App.ExecContext(ctx, "insert into app_trading_policy (app_id, version, changed_by_actor) values (?, 9, 'wallet')", app.AppID)
+	require.ErrorContains(t, err, "permission denied")
+
+	_, err = d.Admin.ExecContext(ctx, "insert into market (venue, product, symbol, status, asset_class) values ('phoenix', 'perps', 'NVDA-PERP', 'listed', 'equities')")
+	require.NoError(t, err)
+	var class string
+	require.NoError(t, d.App.QueryRowContext(ctx, "select asset_class from market where symbol = 'NVDA-PERP'").Scan(&class))
+	require.Equal(t, "equities", class)
 }
 
 // TestSignatureRecordIsAppendOnly checks the runtime role may only add signature records, and no role, the table

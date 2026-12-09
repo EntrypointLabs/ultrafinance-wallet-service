@@ -68,6 +68,7 @@ func TestTradingDefaults(t *testing.T) {
 	require.NoError(t, env.Parse(&tr))
 	require.NoError(t, tr.Validate())
 	require.Equal(t, 500, tr.PriceBandBps)
+	require.Equal(t, 10*time.Second, tr.PolicyTTL)
 	for _, bad := range []Trading{
 		{PriceBandBps: 0, SignRPS: 1, SignBurst: 1, MarketTTL: time.Second},
 		{PriceBandBps: 5001, SignRPS: 1, SignBurst: 1, MarketTTL: time.Second},
@@ -79,6 +80,8 @@ func TestTradingDefaults(t *testing.T) {
 	}
 	require.Equal(t, 100, tr.BuilderMaxFee)
 	for _, change := range []func(*Trading){
+		func(t *Trading) { t.PolicyTTL = -time.Second },
+		func(t *Trading) { t.PolicyTTL = 2 * time.Minute },
 		func(t *Trading) { t.BuilderMaxFee = 0 },
 		func(t *Trading) { t.BuilderMaxFee = 101 },
 		func(t *Trading) { t.BuilderApprovalEvery = 0 },

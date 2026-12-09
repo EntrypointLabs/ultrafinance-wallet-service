@@ -6,6 +6,7 @@ package testdb
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"os"
 	"strings"
@@ -206,6 +207,23 @@ func ConsoleUser(t *testing.T, db bun.IDB) model.ConsoleUser {
 	u := model.ConsoleUser{Email: "user-" + suffix(12) + "@example.com", FullName: "Test User"}
 	insert(t, db, &u)
 	return u
+}
+
+// TradingPolicy saves the next version of the app's trading policy with the given columns set and returns its version.
+func TradingPolicy(t *testing.T, db bun.IDB, appID int, columns map[string]any) int {
+	t.Helper()
+	ctx := context.Background()
+	var last int
+	err := db.NewSelect().Table("app_trading_policy").ColumnExpr("coalesce(max(version), 0)").Where("app_id = ?", appID).Scan(ctx, &last)
+	if err != nil {
+		t.Fatalf("read trading policy version: %v", err)
+	}
+	row := map[string]any{"app_id": appID, "version": last + 1, "changed_by_actor": "test"}
+	maps.Copy(row, columns)
+	if _, err := db.NewInsert().Model(&row).TableExpr("app_trading_policy").Exec(ctx); err != nil {
+		t.Fatalf("insert trading policy: %v", err)
+	}
+	return last + 1
 }
 
 // PlatformUser inserts an active staff member with the given role and returns it.

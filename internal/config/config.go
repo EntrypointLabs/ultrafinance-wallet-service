@@ -267,7 +267,7 @@ func (r Redis) Enabled() bool {
 }
 
 // Trading holds the trade-signing defaults: price band in basis points, per-business rate and burst, how long venue
-// prices are reused, the most USDC one order on any venue may move and a customer's orders may move in 24 hours; the
+// prices and a business's trading policy are reused, the most USDC one order on any venue may move and a customer's orders may move in 24 hours; the
 // programs each Solana venue may call (the routing service's defaults), the co-signers World and Jupiter prediction
 // markets add to their own orders, and the highest compute unit price; Phoenix's API, which Phoenix trades and
 // collateral moves are settled from, and its onboarder, the one extra signer a Phoenix registration may carry (unset:
@@ -278,6 +278,7 @@ type Trading struct {
 	SignRPS              float64       `env:"TRADE_SIGN_RPS" envDefault:"20"`
 	SignBurst            int           `env:"TRADE_SIGN_BURST" envDefault:"40"`
 	MarketTTL            time.Duration `env:"TRADE_MARKET_TTL" envDefault:"2s"`
+	PolicyTTL            time.Duration `env:"TRADE_POLICY_CACHE_TTL" envDefault:"10s"`
 	MaxOrderUSDC         string        `env:"TRADE_MAX_ORDER_USDC" envDefault:"100000"`
 	MaxDailyTurnoverUSDC string        `env:"TRADE_MAX_DAILY_TURNOVER_USDC" envDefault:"1000000"`
 	JupiterPrograms      []string      `env:"SOLANA_VENUE_PROGRAMS_JUPITER" envSeparator:"," envDefault:"JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"`
@@ -318,6 +319,9 @@ func (t Trading) Validate() error {
 	}
 	if t.MarketTTL <= 0 || t.MarketTTL > time.Minute {
 		return errors.New("TRADE_MARKET_TTL must be positive and at most 1m")
+	}
+	if t.PolicyTTL < 0 || t.PolicyTTL > time.Minute {
+		return errors.New("TRADE_POLICY_CACHE_TTL must be between 0 and 1m")
 	}
 	if m, err := decimal.NewFromString(t.MaxOrderUSDC); err != nil || !m.IsPositive() {
 		return errors.New("TRADE_MAX_ORDER_USDC must be a positive number of USDC")
