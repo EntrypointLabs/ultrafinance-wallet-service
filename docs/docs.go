@@ -3595,7 +3595,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "Lets the routing service (or vendoring) check that an address is a wallet of one of this business's customers, on any chain. EVM addresses match ignoring case; Solana addresses match exactly. Archived wallets still count. An unknown business, another business's wallet and an address that is not a wallet all answer 404 account_not_found. Read-only; rate limited per calling service.",
+                "description": "Lets the routing service (or vendoring) check that an address is a wallet of one of this business's customers, on any chain. EVM addresses match ignoring case; Solana addresses match exactly. Archived wallets still count. An unknown business, another business's wallet and an address that is not a wallet all answer 404 account_not_found. The reply also carries the customer's KYC tier and country (null when the business gave none) and the trading rules routing enforces: the products the tier in force may open (both when the tier has no row), max_leverage as the lower of the business's policy cap and the tier's (null for none), the policy's leverage caps per asset class (crypto, stocks, commodities, forex; only those set), blocked (\"\" for not blocked, \"all\" or \"perps\", from the customer's country) and the venue each product is pinned to (only pins that are set). A business with no trading policy answers no caps, no block and no pins. Read-only; rate limited per calling service.",
                 "produces": [
                     "application/json"
                 ],
@@ -8412,8 +8412,18 @@ const docTemplate = `{
                 "address": {
                     "type": "string"
                 },
+                "country": {
+                    "type": "string",
+                    "example": "NG"
+                },
                 "customer_id": {
                     "type": "string"
+                },
+                "tier": {
+                    "type": "integer"
+                },
+                "trading": {
+                    "$ref": "#/definitions/provisioning.TradingView"
                 }
             }
         },
@@ -8469,6 +8479,48 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                }
+            }
+        },
+        "provisioning.TradingView": {
+            "type": "object",
+            "properties": {
+                "blocked": {
+                    "type": "string",
+                    "enum": [
+                        "",
+                        "all",
+                        "perps"
+                    ]
+                },
+                "leverage_caps": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "example": {
+                        "crypto": "50",
+                        "stocks": "10"
+                    }
+                },
+                "max_leverage": {
+                    "type": "string",
+                    "example": "20"
+                },
+                "perps_enabled": {
+                    "type": "boolean"
+                },
+                "spot_enabled": {
+                    "type": "boolean"
+                },
+                "venue_pins": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "example": {
+                        "perps": "phoenix"
+                    }
                 }
             }
         },

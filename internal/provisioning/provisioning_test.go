@@ -25,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun/dialect/pgdialect"
 	"go.uber.org/zap"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
@@ -32,6 +33,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/providercall"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/testdb"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/privy"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/solana"
@@ -555,7 +557,8 @@ func TestAccountOwnerLookup(t *testing.T) {
 	found := func(w *httptest.ResponseRecorder, address string) {
 		t.Helper()
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		require.JSONEq(t, fmt.Sprintf(`{"customer_id":%q,"address":%q}`, customer.ID, address), w.Body.String())
+		require.JSONEq(t, fmt.Sprintf(`{"customer_id":%q,"address":%q,"tier":0,"country":null,"trading":{"spot_enabled":true,"perps_enabled":true,
+			"max_leverage":null,"leverage_caps":{},"blocked":"","venue_pins":{}}}`, customer.ID, address), w.Body.String())
 	}
 	missing := func(w *httptest.ResponseRecorder) {
 		t.Helper()
@@ -580,6 +583,93 @@ func TestAccountOwnerLookup(t *testing.T) {
 	missing(lookup(routing, f.app.AppID, "nope"))
 	require.Equal(t, http.StatusForbidden, lookup(stranger, f.app.AppID, evm).Code)
 	require.Equal(t, http.StatusUnauthorized, lookup(nil, f.app.AppID, evm).Code)
+}
+
+// TestAccountLookupTradingRules checks the account lookup answers the customer's tier, country, tier switches, leverage caps, country block and venue pins.
+func TestAccountLookupTradingRules(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	customer := testdb.Customer(t, f.d.Admin, f.app)
+	ready, err := f.svc.EnsureCustomerReady(ctx, f.app.AppID, customer.ID)
+	require.NoError(t, err)
+	user := testdb.ConsoleUser(t, f.d.Admin)
+	facts := func() AccountOwnerView {
+		t.Helper()
+		view, err := f.svc.Account(ctx, f.app.AppID, ready.Wallet.Address)
+		require.NoError(t, err)
+		require.Equal(t, customer.ID, view.CustomerID)
+		require.Equal(t, ready.Wallet.Address, view.Address)
+		return view
+	}
+	place := func(tier int, country any) {
+		t.Helper()
+		_, err := f.d.Admin.ExecContext(ctx, "update customer set tier = ?, country = ? where id = ?", tier, country, customer.ID)
+		require.NoError(t, err)
+	}
+	saveTier := func(version int, spot, perps bool, leverage any) {
+		t.Helper()
+		_, err := f.d.Admin.ExecContext(ctx, `insert into tier_limit (app_id, tier, version, name, max_leverage, spot_enabled, perps_enabled, changed_by)
+			values (?, 2, ?, 'tier', ?, ?, ?, ?)`, f.app.AppID, version, leverage, spot, perps, user.ID)
+		require.NoError(t, err)
+	}
+	twenty, five := "20", "5"
+
+	require.Equal(t, AccountOwnerView{
+		CustomerID: customer.ID, Address: ready.Wallet.Address,
+		Trading: TradingView{SpotEnabled: true, PerpsEnabled: true, LeverageCaps: map[string]string{}, VenuePins: map[string]string{}},
+	}, facts(), "no policy and no tier row: everything allowed")
+
+	place(2, "US")
+	saveTier(1, true, false, 5)
+	got := facts()
+	require.Equal(t, 2, got.Tier)
+	require.Equal(t, "US", *got.Country)
+	require.True(t, got.Trading.SpotEnabled)
+	require.False(t, got.Trading.PerpsEnabled, "the tier switches perps off")
+	require.Equal(t, &five, got.Trading.MaxLeverage, "the tier's cap alone")
+	require.Empty(t, got.Trading.Blocked, "no policy blocks nobody")
+
+	testdb.TradingPolicy(t, f.d.Admin, f.app.AppID, map[string]any{
+		"max_leverage": 20, "max_leverage_crypto": 50, "max_leverage_stocks": 10,
+		"blocked_countries": pgdialect.Array([]string{"IR"}), "blocked_perps_countries": pgdialect.Array([]string{"US"}),
+		"pinned_perps_venue": "phoenix",
+	})
+	got = facts()
+	require.Equal(t, &five, got.Trading.MaxLeverage, "the tier's 5 is lower than the policy's 20")
+	require.Equal(t, map[string]string{"crypto": "50", "stocks": "10"}, got.Trading.LeverageCaps, "only the caps that are set")
+	require.Equal(t, "perps", got.Trading.Blocked)
+	require.Equal(t, map[string]string{"perps": "phoenix"}, got.Trading.VenuePins, "only the pins that are set")
+
+	saveTier(2, false, true, 30)
+	place(2, "IR")
+	got = facts()
+	require.False(t, got.Trading.SpotEnabled, "the tier's newest version applies")
+	require.True(t, got.Trading.PerpsEnabled)
+	require.Equal(t, &twenty, got.Trading.MaxLeverage, "the policy's 20 is lower than the tier's 30")
+	require.Equal(t, "all", got.Trading.Blocked)
+
+	place(3, "NG")
+	got = facts()
+	require.Equal(t, 3, got.Tier)
+	require.True(t, got.Trading.SpotEnabled && got.Trading.PerpsEnabled, "a tier with no row allows both products")
+	require.Equal(t, &twenty, got.Trading.MaxLeverage, "the policy's cap alone")
+	require.Empty(t, got.Trading.Blocked)
+	place(3, nil)
+	require.Nil(t, facts().Country)
+	require.Empty(t, facts().Trading.Blocked, "an unknown country is never blocked")
+
+	testdb.TradingPolicy(t, f.d.Admin, f.app.AppID, map[string]any{"pinned_spot_venue": "jupiter"})
+	got = facts()
+	require.Nil(t, got.Trading.MaxLeverage)
+	require.Empty(t, got.Trading.LeverageCaps)
+	require.Equal(t, map[string]string{"spot": "jupiter"}, got.Trading.VenuePins)
+	body, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.JSONEq(t, fmt.Sprintf(`{"customer_id":%q,"address":%q,"tier":3,"country":null,"trading":{"spot_enabled":true,"perps_enabled":true,
+		"max_leverage":null,"leverage_caps":{},"blocked":"","venue_pins":{"spot":"jupiter"}}}`, customer.ID, ready.Wallet.Address), string(body))
+
+	_, err = f.svc.Account(ctx, f.app.AppID, "0x00000000000000000000000000000000000000ff")
+	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
 // TestCustomerWalletsLookup checks vendoring lists the active wallets of the customers it names, nothing of another business or a customer without wallets, and that bad ids, routing, other services and missing tokens are refused.

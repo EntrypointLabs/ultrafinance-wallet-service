@@ -21,6 +21,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/providercall"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/tradepolicy"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/privy"
 )
 
@@ -68,6 +69,7 @@ type Service struct {
 	allow       TillAllowlist
 	solanaAllow TillAllowlist
 	opts        Options
+	policies    *tradepolicy.Reader
 }
 
 // Ready is everything a customer needs before the HyperCore till can fund them.
@@ -78,7 +80,7 @@ type Ready struct {
 
 // NewService returns a Service; db is the pool itself, so intents commit before calls and locks get their own connection.
 func NewService(db *bun.DB, wallets Wallets, allow TillAllowlist, opts Options) *Service {
-	return &Service{db: db, wallet: wallets, allow: allow, opts: opts}
+	return &Service{db: db, wallet: wallets, allow: allow, opts: opts, policies: tradepolicy.New(db, 0)}
 }
 
 // ListDepositAddresses returns the business's live deposit addresses on the offered chains, making none.
@@ -192,10 +194,9 @@ func (s *Service) prepareCustomer(ctx context.Context, appID int, customerID uui
 
 // checkActive refuses a customer that is missing, not active or blocked.
 func (s *Service) checkActive(ctx context.Context, appID int, customerID uuid.UUID) error {
-	var customer model.Customer
-	err := s.db.NewSelect().Model(&customer).Where("app_id = ?", appID).Where("id = ?", customerID).Scan(ctx)
+	customer, err := s.customer(ctx, appID, customerID)
 	if err != nil {
-		return store.Wrap(err)
+		return err
 	}
 	if customer.Status != "active" || customer.RiskState == "blocked" {
 		return ErrCustomerNotActive

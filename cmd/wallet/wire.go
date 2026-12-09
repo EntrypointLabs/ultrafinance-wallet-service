@@ -57,6 +57,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/signing"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/staffledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/tradepolicy"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/transit"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/vendoring"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/cctp"
@@ -239,6 +240,7 @@ type app struct {
 	alerts     *alert.Staff
 	fees       *fees.Service
 	limits     *float.ChainLimits
+	policies   *tradepolicy.Reader
 	provision  *provisioning.Service
 	allocation *allocation.Service
 	mover      movement.Mover
@@ -278,11 +280,12 @@ func build(ctx context.Context, cfg config.Config, log *zap.Logger, db pools, c 
 		}
 	}
 	a.fees = feeService(cfg, db, c, alerts, log)
+	a.policies = tradepolicy.New(db.app.DB, cfg.Trading.PolicyTTL)
 	a.limits = float.NewChainLimits(db.app.DB, safeReaders, c.solana)
 	a.provision = provisioning.NewService(db.app.DB, c.privy, provisioning.NewPrivyTillAllowlist(c.privy, cfg.Privy.TillConditionSetID), provisioning.Options{
 		CustomerWalletPolicyID: cfg.Privy.CustomerPolicyID, CustomerSolanaWalletPolicyID: cfg.Privy.CustomerSolanaPolicy,
 		DepositPolicyIDs: cfg.Privy.DepositPolicyIDs, DepositChains: cfg.Privy.DepositChains,
-	}).WithSolanaTill(provisioning.NewPrivySolanaTillAllowlist(c.privy, cfg.Privy.TillPayoutSetIDs[seed.ChainSolana]))
+	}).WithSolanaTill(provisioning.NewPrivySolanaTillAllowlist(c.privy, cfg.Privy.TillPayoutSetIDs[seed.ChainSolana])).WithPolicies(a.policies)
 	a.mover = movement.NewHyperliquidMover(c.hl)
 	a.allocation = allocation.NewService(db.app.DB, a.provision, a.mover, allocation.Options{
 		HyperCoreChain: seed.ChainHyperCore, SolanaChain: seed.ChainSolana, Solana: a.provision, SolanaTokens: c.solana,
@@ -428,7 +431,7 @@ func (a *app) tradeLimits() *signing.TradeLimits {
 		PriceBandBps: t.PriceBandBps, SignRPS: t.SignRPS, SignBurst: t.SignBurst, MarketTTL: t.MarketTTL,
 		MaxOrderUSDC: maxOrder, MaxDailyTurnoverUSDC: maxDaily,
 	}
-	limits := signing.NewTradeLimits(a.db.app.DB, a.c.hl, a.c.limits, cfg)
+	limits := signing.NewTradeLimits(a.db.app.DB, a.c.hl, a.c.limits, cfg).WithPolicies(a.policies)
 	if a.c.vendoring != nil {
 		limits.WithPredictionVenues(a.c.vendoring)
 	}

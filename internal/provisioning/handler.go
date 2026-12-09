@@ -47,10 +47,13 @@ type DepositAddressList struct {
 	Items []DepositAddressView `json:"items"`
 }
 
-// AccountOwnerView names the customer whose wallet an address is, and the address as stored.
+// AccountOwnerView names the customer whose wallet an address is and the address as stored, with the customer's KYC tier, country and trading rules.
 type AccountOwnerView struct {
-	CustomerID uuid.UUID `json:"customer_id"`
-	Address    string    `json:"address"`
+	CustomerID uuid.UUID   `json:"customer_id"`
+	Address    string      `json:"address"`
+	Tier       int         `json:"tier"`
+	Country    *string     `json:"country" example:"NG"`
+	Trading    TradingView `json:"trading"`
 }
 
 // CustomerWalletView is one active wallet of a customer: its chain family (evm or solana) and its address.
@@ -176,7 +179,7 @@ func (h handler) serviceCreateDepositAddresses(c *gin.Context) {
 
 // accountOwner answers which of the business's customers holds a wallet at an address, without writing anything.
 // @Summary Find the customer behind a wallet address
-// @Description Lets the routing service (or vendoring) check that an address is a wallet of one of this business's customers, on any chain. EVM addresses match ignoring case; Solana addresses match exactly. Archived wallets still count. An unknown business, another business's wallet and an address that is not a wallet all answer 404 account_not_found. Read-only; rate limited per calling service.
+// @Description Lets the routing service (or vendoring) check that an address is a wallet of one of this business's customers, on any chain. EVM addresses match ignoring case; Solana addresses match exactly. Archived wallets still count. An unknown business, another business's wallet and an address that is not a wallet all answer 404 account_not_found. The reply also carries the customer's KYC tier and country (null when the business gave none) and the trading rules routing enforces: the products the tier in force may open (both when the tier has no row), max_leverage as the lower of the business's policy cap and the tier's (null for none), the policy's leverage caps per asset class (crypto, stocks, commodities, forex; only those set), blocked ("" for not blocked, "all" or "perps", from the customer's country) and the venue each product is pinned to (only pins that are set). A business with no trading policy answers no caps, no block and no pins. Read-only; rate limited per calling service.
 // @Tags internal
 // @Produce json
 // @Param app_id path int true "Business id"
@@ -194,7 +197,7 @@ func (h handler) accountOwner(c *gin.Context) {
 		h.deps.Fail(c, httperror.Forbidden("this service may not do this"))
 		return
 	}
-	row, err := h.svc.WalletOwner(c.Request.Context(), caller.AppID, c.Param("address"))
+	view, err := h.svc.Account(c.Request.Context(), caller.AppID, c.Param("address"))
 	if errors.Is(err, store.ErrNotFound) {
 		err = httperror.New(http.StatusNotFound, CodeAccountNotFound, "no customer of this business has a wallet at this address")
 	}
@@ -202,7 +205,7 @@ func (h handler) accountOwner(c *gin.Context) {
 		h.deps.Fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, AccountOwnerView{CustomerID: row.CustomerID, Address: row.Address})
+	c.JSON(http.StatusOK, view)
 }
 
 // customerWallets lists the active wallets of the customers named in the query, without writing anything.
