@@ -13,6 +13,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
@@ -57,6 +58,10 @@ func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.M
 		}
 		r.Internal.POST("/apps/:app_id/payout-destinations", append(serviceWrites, h.serviceCreateDestination)...)
 		r.Internal.DELETE("/apps/:app_id/payout-destinations/:id", append(serviceWrites, h.serviceRemoveDestination)...)
+		r.Internal.GET("/apps/:app_id/payout-approval-policy", httpapi.RequireVendoringApp(d), h.servicePolicy)
+		r.Internal.PUT("/apps/:app_id/payout-approval-policy", append(serviceWrites, h.serviceSavePolicy)...)
+		r.Internal.POST("/apps/:app_id/payouts/:id/approve", append(serviceWrites, h.serviceApprove)...)
+		r.Internal.POST("/apps/:app_id/payouts/:id/reject", append(serviceWrites, h.serviceReject)...)
 	}
 }
 
@@ -111,7 +116,7 @@ func (h *Handler) serviceListPayouts(c *gin.Context) {
 
 // serviceApprovals handles GET /internal/v1/apps/{app_id}/payout-approvals.
 // @Summary List a business's open payouts and their signing progress (service)
-// @Description For the vendoring console. The business's payouts still requested, held or sending, newest first, at most 200. A payout the reserve pays waits for the reserve's signers, who are UltraFinance staff: proposal_status is its reserve transaction's state, signatures how many signers approved it and threshold how many it needs. They are null and 0 for a payout with no reserve transaction yet, or one the till pays. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Description For the vendoring console. The business's payouts still requested, held or sending, newest first, at most 200. A payout made under the business's approval policy has approvals_required above 0 and waits (awaiting_approval) until that many of its people approved it; decisions lists who decided what. A payout the reserve pays waits for the reserve's signers, who are UltraFinance staff: proposal_status is its reserve transaction's state, signatures how many signers approved it and threshold how many it needs. They are null and 0 for a payout with no reserve transaction yet, or one the till pays. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
 // @Tags internal
 // @Produce json
 // @Security ServiceAuth
@@ -132,6 +137,140 @@ func (h *Handler) serviceApprovals(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, approvalsReply{Items: items})
+}
+
+// servicePolicy handles GET /internal/v1/apps/{app_id}/payout-approval-policy.
+// @Summary Get a business's payout approval policy (service)
+// @Description For the vendoring console. A payout of threshold_usd or more (USDC counts as USD) needs approvals_required of the business's own people to approve it before it is sent; admins_may_approve says whether admins may approve as well as owners. approvals_required 0 means approvals are off, which is also the answer, with updated_by and updated_at null, for a business that never saved a policy. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Success 200 {object} PolicyView
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/payout-approval-policy [get]
+func (h *Handler) servicePolicy(c *gin.Context) {
+	who, err := h.caller(c)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	row, err := h.svc.Policy(c.Request.Context(), who.AppID)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, policyView(row, !row.UpdatedAt.IsZero()))
+}
+
+// serviceSavePolicy handles PUT /internal/v1/apps/{app_id}/payout-approval-policy.
+// @Summary Save a business's payout approval policy (service)
+// @Description For the vendoring console. Stores the policy for the console user in requested_by. It applies to payouts made from then on: a payout keeps the number of approvals it needed when it was made. Saving the policy already in place changes nothing. Audited as the system actor named after the vendoring service. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+// @Tags internal
+// @Accept json
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
+// @Param body body policyRequest true "The policy and the console user who saved it"
+// @Success 200 {object} PolicyView
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key or invalid body"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:write"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Failure 422 {object} httperror.Response "Negative threshold, or requested_by is not a console user"
+// @Router /internal/v1/apps/{app_id}/payout-approval-policy [put]
+func (h *Handler) serviceSavePolicy(c *gin.Context) {
+	who, err := h.caller(c)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	var req policyRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	row, err := h.svc.SavePolicy(c.Request.Context(), who, req)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, policyView(row, true))
+}
+
+// serviceApprove handles POST /internal/v1/apps/{app_id}/payouts/{id}/approve.
+// @Summary Approve a payout that waits for approval (service)
+// @Description For the vendoring console. Records the approval of the console user in decided_by, once; when as many people approved as the payout needs it is sent like any other. The person who asked for the payout cannot approve it (409 own_request). Approving again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+// @Tags internal
+// @Accept json
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param id path string true "Payout id"
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
+// @Param body body approveRequest true "The console user who approves"
+// @Success 200 {object} ApprovalView
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key or invalid body"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:write"
+// @Failure 404 {object} httperror.Response "No such business or payout"
+// @Failure 409 {object} httperror.Response "own_request, or the payout does not wait for approval"
+// @Failure 422 {object} httperror.Response "decided_by is not a console user"
+// @Router /internal/v1/apps/{app_id}/payouts/{id}/approve [post]
+func (h *Handler) serviceApprove(c *gin.Context) {
+	var req approveRequest
+	h.decide(c, &req, func(appID int, id uuid.UUID) (ApprovalView, error) {
+		return h.svc.Approve(c.Request.Context(), appID, id, req.DecidedBy)
+	})
+}
+
+// serviceReject handles POST /internal/v1/apps/{app_id}/payouts/{id}/reject.
+// @Summary Reject a payout that waits for approval (service)
+// @Description For the vendoring console. Records the rejection of the console user in decided_by, cancels the payout with failure_code rejected, gives the held amount back and sends payout.failed. The person who asked for the payout may reject it. Rejecting again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+// @Tags internal
+// @Accept json
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param id path string true "Payout id"
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
+// @Param body body rejectRequest true "The console user who rejects and why"
+// @Success 200 {object} ApprovalView
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key or invalid body"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:write"
+// @Failure 404 {object} httperror.Response "No such business or payout"
+// @Failure 409 {object} httperror.Response "The payout does not wait for approval"
+// @Failure 422 {object} httperror.Response "decided_by is not a console user"
+// @Router /internal/v1/apps/{app_id}/payouts/{id}/reject [post]
+func (h *Handler) serviceReject(c *gin.Context) {
+	var req rejectRequest
+	h.decide(c, &req, func(appID int, id uuid.UUID) (ApprovalView, error) {
+		return h.svc.Reject(c.Request.Context(), appID, id, req.DecidedBy, req.Reason)
+	})
+}
+
+// decide reads the business, the payout id and the body of an approve or reject request, runs it and replies with the payout as it is afterwards.
+func (h *Handler) decide(c *gin.Context, body any, run func(appID int, id uuid.UUID) (ApprovalView, error)) {
+	who, err := h.caller(c)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	id, err := httpapi.ParamID(c, "id")
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	if err := httpapi.Bind(c, body); err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	view, err := run(who.AppID, id)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, view)
 }
 
 // serviceCreateDestination handles POST /internal/v1/apps/{app_id}/payout-destinations.
@@ -272,7 +411,7 @@ func (h *Handler) serviceRemoveDestination(c *gin.Context) {
 
 // createPayout handles POST /v1/payouts.
 // @Summary Create a payout
-// @Description Pays the business out of its treasury or fee revenue to one of its destinations. The amount and fee are held at once; the payout is sent from the till within its limit, otherwise from the reserve after the signers approve.
+// @Description Pays the business out of its treasury or fee revenue to one of its destinations. The amount and fee are held at once; the payout is sent from the till within its limit, otherwise from the reserve after the signers approve. When the business's approval policy covers the amount, approvals_required is above 0 and the payout waits as requested until that many of its people approved it in the console (approved_at); a rejection cancels it with failure_code rejected and sends payout.failed.
 // @Tags payouts
 // @Accept json
 // @Produce json

@@ -235,7 +235,7 @@ func CheckDestination(ctx context.Context, db bun.IDB, appID int, id uuid.UUID) 
 	return row, nil
 }
 
-// Create records a payout and holds its amount, or returns the payout already made with the same idempotency key.
+// Create records a payout and holds its amount, or returns the payout already made with the same idempotency key; under the app's approval policy it also notes how many approvals the payout needs before it is sent.
 func (s *Service) Create(ctx context.Context, who Caller, key string, req payoutRequest) (model.Payout, bool, error) {
 	if req.Amount.Sign() <= 0 {
 		return model.Payout{}, false, httperror.Unprocessable("amount must be a positive whole number of base units")
@@ -261,9 +261,14 @@ func (s *Service) Create(ctx context.Context, who Caller, key string, req payout
 		if err := checkAsset(ctx, tx, dest, req.AssetID); err != nil {
 			return err
 		}
+		needed, err := approvalsNeeded(ctx, tx, who.AppID, req.AssetID, req.Amount)
+		if err != nil {
+			return err
+		}
 		row = model.Payout{
 			AppID: who.AppID, ID: store.NewID(), PayoutDestinationID: dest.ID, Source: req.Source,
 			AssetID: req.AssetID, Amount: req.Amount, IdempotencyKey: key, RequestedBy: who.RequestedBy,
+			ApprovalsRequired: needed,
 		}
 		inserted, err := insertPayout(ctx, tx, &row)
 		if err != nil {
@@ -543,12 +548,17 @@ func (s *Service) SettleFiat(ctx context.Context, tx bun.IDB, ft model.FiatTrans
 // maxApprovals is the most open payouts the approvals list shows.
 const maxApprovals = 200
 
-// Approvals returns the app's open payouts, newest first, each with how far its reserve transaction is through signing.
+// Approvals returns the app's open payouts, newest first, each with its people's decisions and how far its reserve transaction is through signing.
 func (s *Service) Approvals(ctx context.Context, appID int) ([]ApprovalView, error) {
 	payouts, err := openPayouts(ctx, s.db, appID, maxApprovals)
 	if err != nil || len(payouts) == 0 {
 		return []ApprovalView{}, err
 	}
+	return s.approvalViews(ctx, appID, payouts)
+}
+
+// approvalViews returns the given payouts of one app with their decisions and reserve signing progress, in the same order.
+func (s *Service) approvalViews(ctx context.Context, appID int, payouts []model.Payout) ([]ApprovalView, error) {
 	ids := make([]uuid.UUID, 0, len(payouts))
 	for _, p := range payouts {
 		ids = append(ids, p.ID)
@@ -569,9 +579,18 @@ func (s *Service) Approvals(ctx context.Context, appID int) ([]ApprovalView, err
 			return nil, err
 		}
 	}
+	decisions, err := payoutDecisions(ctx, s.db, appID, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]ApprovalView, 0, len(payouts))
 	for _, p := range payouts {
-		view := ApprovalView{PayoutView: payoutView(p), RequestedBy: p.RequestedBy}
+		view := ApprovalView{PayoutView: payoutView(p), RequestedBy: p.RequestedBy, AwaitingApproval: awaitsApproval(p), Decisions: []DecisionView{}}
+		for _, d := range decisions {
+			if d.PayoutID == p.ID {
+				view.Decisions = append(view.Decisions, DecisionView{DecidedBy: d.ConsoleUserID, Decision: d.Decision, CreatedAt: d.CreatedAt})
+			}
+		}
 		if proposal, ok := byPayout[p.ID]; ok {
 			view.ProposalStatus = &proposal.Status
 			view.Threshold = proposal.Threshold

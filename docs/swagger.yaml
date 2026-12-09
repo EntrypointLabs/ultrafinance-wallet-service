@@ -290,12 +290,22 @@ definitions:
     properties:
       amount:
         type: string
+      approvals_required:
+        type: integer
+      approved_at:
+        type: string
       asset_id:
         type: integer
+      awaiting_approval:
+        type: boolean
       completed_at:
         type: string
       created_at:
         type: string
+      decisions:
+        items:
+          $ref: '#/definitions/payout.DecisionView'
+        type: array
       destination_id:
         type: string
       failure_code:
@@ -316,6 +326,15 @@ definitions:
         type: string
       threshold:
         type: integer
+    type: object
+  payout.DecisionView:
+    properties:
+      created_at:
+        type: string
+      decided_by:
+        type: string
+      decision:
+        type: string
     type: object
   payout.DestinationView:
     properties:
@@ -346,6 +365,10 @@ definitions:
     properties:
       amount:
         type: string
+      approvals_required:
+        type: integer
+      approved_at:
+        type: string
       asset_id:
         type: integer
       completed_at:
@@ -365,12 +388,32 @@ definitions:
       status:
         type: string
     type: object
+  payout.PolicyView:
+    properties:
+      admins_may_approve:
+        type: boolean
+      approvals_required:
+        type: integer
+      threshold_usd:
+        type: string
+      updated_at:
+        type: string
+      updated_by:
+        type: string
+    type: object
   payout.approvalsReply:
     properties:
       items:
         items:
           $ref: '#/definitions/payout.ApprovalView'
         type: array
+    type: object
+  payout.approveRequest:
+    properties:
+      decided_by:
+        type: string
+    required:
+    - decided_by
     type: object
   payout.payoutRequest:
     properties:
@@ -390,6 +433,34 @@ definitions:
     - asset_id
     - destination_id
     - source
+    type: object
+  payout.policyRequest:
+    properties:
+      admins_may_approve:
+        type: boolean
+      approvals_required:
+        maximum: 3
+        minimum: 0
+        type: integer
+      requested_by:
+        type: string
+      threshold_usd:
+        type: string
+    required:
+    - admins_may_approve
+    - approvals_required
+    - requested_by
+    - threshold_usd
+    type: object
+  payout.rejectRequest:
+    properties:
+      decided_by:
+        type: string
+      reason:
+        maxLength: 500
+        type: string
+    required:
+    - decided_by
     type: object
   payout.serviceDestinationRequest:
     properties:
@@ -3946,15 +4017,106 @@ paths:
       summary: Holdings per network of a business (service)
       tags:
       - internal
+  /internal/v1/apps/{app_id}/payout-approval-policy:
+    get:
+      description: For the vendoring console. A payout of threshold_usd or more (USDC
+        counts as USD) needs approvals_required of the business's own people to approve
+        it before it is sent; admins_may_approve says whether admins may approve as
+        well as owners. approvals_required 0 means approvals are off, which is also
+        the answer, with updated_by and updated_at null, for a business that never
+        saved a policy. Needs a token from the vendoring service (VENDORING_ISSUER)
+        with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.PolicyView'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Get a business's payout approval policy (service)
+      tags:
+      - internal
+    put:
+      consumes:
+      - application/json
+      description: 'For the vendoring console. Stores the policy for the console user
+        in requested_by. It applies to payouts made from then on: a payout keeps the
+        number of approvals it needed when it was made. Saving the policy already
+        in place changes nothing. Audited as the system actor named after the vendoring
+        service. Needs a token from the vendoring service (VENDORING_ISSUER) with
+        wallet:read and wallet:write.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The policy and the console user who saved it
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/payout.policyRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.PolicyView'
+        "400":
+          description: Missing Idempotency-Key or invalid body
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: Negative threshold, or requested_by is not a console user
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Save a business's payout approval policy (service)
+      tags:
+      - internal
   /internal/v1/apps/{app_id}/payout-approvals:
     get:
       description: 'For the vendoring console. The business''s payouts still requested,
-        held or sending, newest first, at most 200. A payout the reserve pays waits
-        for the reserve''s signers, who are UltraFinance staff: proposal_status is
-        its reserve transaction''s state, signatures how many signers approved it
-        and threshold how many it needs. They are null and 0 for a payout with no
-        reserve transaction yet, or one the till pays. Needs a token from the vendoring
-        service (VENDORING_ISSUER) with wallet:read.'
+        held or sending, newest first, at most 200. A payout made under the business''s
+        approval policy has approvals_required above 0 and waits (awaiting_approval)
+        until that many of its people approved it; decisions lists who decided what.
+        A payout the reserve pays waits for the reserve''s signers, who are UltraFinance
+        staff: proposal_status is its reserve transaction''s state, signatures how
+        many signers approved it and threshold how many it needs. They are null and
+        0 for a payout with no reserve transaction yet, or one the till pays. Needs
+        a token from the vendoring service (VENDORING_ISSUER) with wallet:read.'
       parameters:
       - description: Business id
         in: path
@@ -4167,6 +4329,136 @@ paths:
       security:
       - ServiceAuth: []
       summary: List a business's payouts (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/payouts/{id}/approve:
+    post:
+      consumes:
+      - application/json
+      description: For the vendoring console. Records the approval of the console
+        user in decided_by, once; when as many people approved as the payout needs
+        it is sent like any other. The person who asked for the payout cannot approve
+        it (409 own_request). Approving again returns the payout as it is; a payout
+        that does not wait for approval answers 409. Audited as that console user.
+        Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read
+        and wallet:write.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Payout id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The console user who approves
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/payout.approveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.ApprovalView'
+        "400":
+          description: Missing Idempotency-Key or invalid body
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business or payout
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: own_request, or the payout does not wait for approval
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: decided_by is not a console user
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Approve a payout that waits for approval (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/payouts/{id}/reject:
+    post:
+      consumes:
+      - application/json
+      description: For the vendoring console. Records the rejection of the console
+        user in decided_by, cancels the payout with failure_code rejected, gives the
+        held amount back and sends payout.failed. The person who asked for the payout
+        may reject it. Rejecting again returns the payout as it is; a payout that
+        does not wait for approval answers 409. Audited as that console user. Needs
+        a token from the vendoring service (VENDORING_ISSUER) with wallet:read and
+        wallet:write.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Payout id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The console user who rejects and why
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/payout.rejectRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.ApprovalView'
+        "400":
+          description: Missing Idempotency-Key or invalid body
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business or payout
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: The payout does not wait for approval
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: decided_by is not a console user
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Reject a payout that waits for approval (service)
       tags:
       - internal
   /internal/v1/apps/{app_id}/referral-rewards:
@@ -4918,7 +5210,10 @@ paths:
       description: Pays the business out of its treasury or fee revenue to one of
         its destinations. The amount and fee are held at once; the payout is sent
         from the till within its limit, otherwise from the reserve after the signers
-        approve.
+        approve. When the business's approval policy covers the amount, approvals_required
+        is above 0 and the payout waits as requested until that many of its people
+        approved it in the console (approved_at); a rejection cancels it with failure_code
+        rejected and sends payout.failed.
       parameters:
       - description: Unique key that makes the request safe to retry
         in: header

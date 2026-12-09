@@ -34,6 +34,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/signing"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/testdb"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/transit"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/evm"
@@ -928,4 +929,153 @@ func TestApprovals(t *testing.T) {
 	got, err = f.svc.Approvals(ctx, f.app.AppID)
 	require.NoError(t, err)
 	require.Empty(t, got)
+}
+
+// policy saves an approval policy for the fixture's app: payouts of 0.001 USD (1000 base units) or more need the given number of approvals.
+func policy(t *testing.T, f fixture, approvals int16) model.PayoutApprovalPolicy {
+	t.Helper()
+	threshold, admins := decimal.RequireFromString("0.001"), true
+	row, err := f.svc.SavePolicy(context.Background(), f.who, policyRequest{
+		ThresholdUSD: &threshold, ApprovalsRequired: &approvals, AdminsMayApprove: &admins, RequestedBy: f.who.RequestedBy,
+	})
+	require.NoError(t, err)
+	return row
+}
+
+// TestApprovalPolicy checks an unsaved policy reads as off and that saving the same policy twice writes and audits once.
+func TestApprovalPolicy(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	off, err := f.svc.Policy(ctx, f.app.AppID)
+	require.NoError(t, err)
+	require.Zero(t, off.ApprovalsRequired)
+	require.True(t, off.UpdatedAt.IsZero())
+	require.Nil(t, policyView(off, false).UpdatedBy)
+
+	for _, err := range replicas(func() error { policy(t, f, 2); return nil }) {
+		require.NoError(t, err)
+	}
+	first := policy(t, f, 2)
+	again := policy(t, f, 2)
+	require.True(t, first.UpdatedAt.Equal(again.UpdatedAt))
+	require.Equal(t, 1, count(t, f, "audit_event", "action = 'payout_approval_policy.saved'"))
+	changed := policy(t, f, 1)
+	require.EqualValues(t, 1, changed.ApprovalsRequired)
+	require.Equal(t, 2, count(t, f, "audit_event", "action = 'payout_approval_policy.saved'"))
+	saved, err := f.svc.Policy(ctx, f.app.AppID)
+	require.NoError(t, err)
+	require.True(t, saved.ThresholdUSD.Equal(decimal.RequireFromString("0.001")))
+	require.True(t, saved.AdminsMayApprove)
+
+	negative, approvals, admins := decimal.RequireFromString("-1"), int16(1), false
+	_, err = f.svc.SavePolicy(ctx, f.who, policyRequest{ThresholdUSD: &negative, ApprovalsRequired: &approvals, AdminsMayApprove: &admins, RequestedBy: f.who.RequestedBy})
+	require.Error(t, err)
+}
+
+// TestPayoutWaitsForApprovals checks a payout under the threshold is sent as before, one at the threshold waits, the requester cannot approve, a repeated approval counts once and the last needed approval lets it go.
+func TestPayoutWaitsForApprovals(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	dest := usdcDestination(t, f)
+	policy(t, f, 2)
+	small, _, err := f.svc.Create(ctx, f.who, "small", payoutRequest{DestinationID: dest.ID, Source: "treasury", AssetID: f.assets.USDCBase, Amount: model.NewAmount(300)})
+	require.NoError(t, err)
+	require.Zero(t, small.ApprovalsRequired)
+	big, _, err := f.svc.Create(ctx, f.who, "big", payoutRequest{DestinationID: dest.ID, Source: "treasury", AssetID: f.assets.USDCBase, Amount: model.NewAmount(1_000)})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, big.ApprovalsRequired)
+	require.EqualValues(t, 2, payoutView(big).ApprovalsRequired)
+	policy(t, f, 0)
+
+	n, err := f.svc.DispatchOnce(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.NoError(t, f.svc.dispatch(ctx, f.app.AppID, big.ID))
+	big, err = f.svc.Payout(ctx, f.app.AppID, big.ID)
+	require.NoError(t, err)
+	require.Equal(t, statusRequested, big.Status)
+	_, err = f.svc.Approve(ctx, f.app.AppID, small.ID, consoleUser(t, f.d.Admin).ID)
+	require.ErrorIs(t, err, errNotWaiting)
+	_, err = f.svc.Approve(ctx, f.app.AppID, uuid.New(), consoleUser(t, f.d.Admin).ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	_, err = f.svc.Approve(ctx, f.app.AppID, big.ID, f.who.RequestedBy)
+	require.ErrorIs(t, err, errOwnRequest)
+	first, second := consoleUser(t, f.d.Admin), consoleUser(t, f.d.Admin)
+	for _, err := range replicas(func() error { _, err := f.svc.Approve(ctx, f.app.AppID, big.ID, first.ID); return err }) {
+		require.NoError(t, err)
+	}
+	view, err := f.svc.Approve(ctx, f.app.AppID, big.ID, first.ID)
+	require.NoError(t, err)
+	require.True(t, view.AwaitingApproval)
+	require.Len(t, view.Decisions, 1)
+	require.Equal(t, first.ID, view.Decisions[0].DecidedBy)
+	require.Nil(t, view.ApprovedAt)
+	n, err = f.svc.DispatchOnce(ctx, 10)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	waiting, err := f.svc.Approvals(ctx, f.app.AppID)
+	require.NoError(t, err)
+	require.Len(t, waiting, 2)
+	require.True(t, waiting[0].AwaitingApproval)
+	require.False(t, waiting[1].AwaitingApproval)
+
+	view, err = f.svc.Approve(ctx, f.app.AppID, big.ID, second.ID)
+	require.NoError(t, err)
+	require.False(t, view.AwaitingApproval)
+	require.NotNil(t, view.ApprovedAt)
+	require.Len(t, view.Decisions, 2)
+	again, err := f.svc.Approve(ctx, f.app.AppID, big.ID, second.ID)
+	require.NoError(t, err)
+	require.True(t, view.ApprovedAt.Equal(*again.ApprovedAt))
+	_, err = f.svc.Approve(ctx, f.app.AppID, big.ID, consoleUser(t, f.d.Admin).ID)
+	require.ErrorIs(t, err, errNotWaiting)
+	_, err = f.svc.Reject(ctx, f.app.AppID, big.ID, first.ID, "")
+	require.ErrorIs(t, err, errNotWaiting)
+	require.Equal(t, 2, count(t, f, "audit_event", "action = 'payout.approved'"))
+	require.Equal(t, 2, count(t, f, "payout_decision", "decision = 'approved'"))
+
+	n, err = f.svc.DispatchOnce(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	big, err = f.svc.Payout(ctx, f.app.AppID, big.ID)
+	require.NoError(t, err)
+	require.Equal(t, statusHeld, big.Status)
+	require.Len(t, f.queue.proposed, 1)
+	testdb.LedgerBalanced(t, f.d)
+}
+
+// TestRejectedPayoutIsCancelled checks a rejection, repeated on every replica, cancels the payout once, gives the held amount back and sends payout.failed once.
+func TestRejectedPayoutIsCancelled(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	dest := usdcDestination(t, f)
+	policy(t, f, 1)
+	p, _, err := f.svc.Create(ctx, f.who, "no", payoutRequest{DestinationID: dest.ID, Source: "treasury", AssetID: f.assets.USDCBase, Amount: model.NewAmount(2_000)})
+	require.NoError(t, err)
+	require.EqualValues(t, 8_000-heldFee, treasury(t, f))
+	_, err = f.svc.Reject(ctx, f.app.AppID, p.ID, f.who.RequestedBy, strings.Repeat("x", maxDecisionReason+1))
+	require.Error(t, err)
+	for _, err := range replicas(func() error {
+		_, err := f.svc.Reject(ctx, f.app.AppID, p.ID, f.who.RequestedBy, "wrong destination")
+		return err
+	}) {
+		require.NoError(t, err)
+	}
+	view, err := f.svc.Reject(ctx, f.app.AppID, p.ID, f.who.RequestedBy, "wrong destination")
+	require.NoError(t, err)
+	require.Equal(t, statusCancelled, view.Status)
+	require.Equal(t, failureDeclined, *view.FailureCode)
+	require.False(t, view.AwaitingApproval)
+	require.Len(t, view.Decisions, 1)
+	require.Equal(t, decisionRejected, view.Decisions[0].Decision)
+	require.EqualValues(t, 10_000-heldFee, treasury(t, f))
+	require.Equal(t, 1, topicCount(t, f, TopicFailed))
+	require.Equal(t, 1, count(t, f, "audit_event", "action = 'payout.rejected' and actor_type = 'console_user'"))
+	_, err = f.svc.Approve(ctx, f.app.AppID, p.ID, consoleUser(t, f.d.Admin).ID)
+	require.ErrorIs(t, err, errNotWaiting)
+	n, err := f.svc.DispatchOnce(ctx, 10)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	testdb.LedgerBalanced(t, f.d)
 }

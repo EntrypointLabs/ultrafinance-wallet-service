@@ -355,12 +355,39 @@ type Payout struct {
 	Status              string     `bun:"status,nullzero,default:'requested'"`
 	IdempotencyKey      string     `bun:"idempotency_key"`
 	RequestedBy         uuid.UUID  `bun:"requested_by"`
+	ApprovalsRequired   int16      `bun:"approvals_required"`
+	ApprovedAt          *time.Time `bun:"approved_at"`
 	FiatTransferID      *uuid.UUID `bun:"fiat_transfer_id"`
 	FailureCode         *string    `bun:"failure_code"`
 	CompletedAt         *time.Time `bun:"completed_at"`
 	ClosedAt            *time.Time `bun:"closed_at"`
 	CreatedAt           time.Time  `bun:"created_at,nullzero,default:now()"`
 	UpdatedAt           time.Time  `bun:"updated_at,nullzero,default:now()"`
+}
+
+// PayoutApprovalPolicy is one row of the payout_approval_policy table: when a business's payouts need its own people's approval.
+type PayoutApprovalPolicy struct {
+	bun.BaseModel `bun:"table:payout_approval_policy,alias:payout_approval_policy"`
+
+	AppID             int             `bun:"app_id,pk"`
+	ThresholdUSD      decimal.Decimal `bun:"threshold_usd,type:numeric"`
+	ApprovalsRequired int16           `bun:"approvals_required"`
+	AdminsMayApprove  bool            `bun:"admins_may_approve"`
+	UpdatedBy         uuid.UUID       `bun:"updated_by"`
+	CreatedAt         time.Time       `bun:"created_at,nullzero,default:now()"`
+	UpdatedAt         time.Time       `bun:"updated_at,nullzero,default:now()"`
+}
+
+// PayoutDecision is one row of the payout_decision table: one person's approval or rejection of a payout.
+type PayoutDecision struct {
+	bun.BaseModel `bun:"table:payout_decision,alias:payout_decision"`
+
+	AppID         int       `bun:"app_id,pk"`
+	PayoutID      uuid.UUID `bun:"payout_id,pk"`
+	ConsoleUserID uuid.UUID `bun:"console_user_id,pk"`
+	Decision      string    `bun:"decision"`
+	Reason        *string   `bun:"reason"`
+	CreatedAt     time.Time `bun:"created_at,nullzero,default:now()"`
 }
 
 // Movement is one row of the movement table: one instruction to move coins from one place to one place.

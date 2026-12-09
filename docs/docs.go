@@ -3543,6 +3543,127 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/apps/{app_id}/payout-approval-policy": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. A payout of threshold_usd or more (USDC counts as USD) needs approvals_required of the business's own people to approve it before it is sent; admins_may_approve says whether admins may approve as well as owners. approvals_required 0 means approvals are off, which is also the answer, with updated_by and updated_at null, for a business that never saved a policy. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Get a business's payout approval policy (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/payout.PolicyView"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Stores the policy for the console user in requested_by. It applies to payouts made from then on: a payout keeps the number of approvals it needed when it was made. Saving the policy already in place changes nothing. Audited as the system actor named after the vendoring service. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Save a business's payout approval policy (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unique key that makes the request safe to retry",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The policy and the console user who saved it",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/payout.policyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/payout.PolicyView"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing Idempotency-Key or invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "Negative threshold, or requested_by is not a console user",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/apps/{app_id}/payout-approvals": {
             "get": {
                 "security": [
@@ -3550,7 +3671,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. The business's payouts still requested, held or sending, newest first, at most 200. A payout the reserve pays waits for the reserve's signers, who are UltraFinance staff: proposal_status is its reserve transaction's state, signatures how many signers approved it and threshold how many it needs. They are null and 0 for a payout with no reserve transaction yet, or one the till pays. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "description": "For the vendoring console. The business's payouts still requested, held or sending, newest first, at most 200. A payout made under the business's approval policy has approvals_required above 0 and waits (awaiting_approval) until that many of its people approved it; decisions lists who decided what. A payout the reserve pays waits for the reserve's signers, who are UltraFinance staff: proposal_status is its reserve transaction's state, signatures how many signers approved it and threshold how many it needs. They are null and 0 for a payout with no reserve transaction yet, or one the till pays. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -3857,6 +3978,186 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/payouts/{id}/approve": {
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Records the approval of the console user in decided_by, once; when as many people approved as the payout needs it is sent like any other. The person who asked for the payout cannot approve it (409 own_request). Approving again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Approve a payout that waits for approval (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Payout id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unique key that makes the request safe to retry",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The console user who approves",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/payout.approveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/payout.ApprovalView"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing Idempotency-Key or invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business or payout",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "own_request, or the payout does not wait for approval",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "decided_by is not a console user",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/payouts/{id}/reject": {
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Records the rejection of the console user in decided_by, cancels the payout with failure_code rejected, gives the held amount back and sends payout.failed. The person who asked for the payout may reject it. Rejecting again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Reject a payout that waits for approval (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Payout id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unique key that makes the request safe to retry",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The console user who rejects and why",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/payout.rejectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/payout.ApprovalView"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing Idempotency-Key or invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business or payout",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The payout does not wait for approval",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "decided_by is not a console user",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4968,7 +5269,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Pays the business out of its treasury or fee revenue to one of its destinations. The amount and fee are held at once; the payout is sent from the till within its limit, otherwise from the reserve after the signers approve.",
+                "description": "Pays the business out of its treasury or fee revenue to one of its destinations. The amount and fee are held at once; the payout is sent from the till within its limit, otherwise from the reserve after the signers approve. When the business's approval policy covers the amount, approvals_required is above 0 and the payout waits as requested until that many of its people approved it in the console (approved_at); a rejection cancels it with failure_code rejected and sends payout.failed.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6066,14 +6367,29 @@ const docTemplate = `{
                 "amount": {
                     "type": "string"
                 },
+                "approvals_required": {
+                    "type": "integer"
+                },
+                "approved_at": {
+                    "type": "string"
+                },
                 "asset_id": {
                     "type": "integer"
+                },
+                "awaiting_approval": {
+                    "type": "boolean"
                 },
                 "completed_at": {
                     "type": "string"
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "decisions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/payout.DecisionView"
+                    }
                 },
                 "destination_id": {
                     "type": "string"
@@ -6104,6 +6420,20 @@ const docTemplate = `{
                 },
                 "threshold": {
                     "type": "integer"
+                }
+            }
+        },
+        "payout.DecisionView": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "decided_by": {
+                    "type": "string"
+                },
+                "decision": {
+                    "type": "string"
                 }
             }
         },
@@ -6151,6 +6481,12 @@ const docTemplate = `{
                 "amount": {
                     "type": "string"
                 },
+                "approvals_required": {
+                    "type": "integer"
+                },
+                "approved_at": {
+                    "type": "string"
+                },
                 "asset_id": {
                     "type": "integer"
                 },
@@ -6180,6 +6516,26 @@ const docTemplate = `{
                 }
             }
         },
+        "payout.PolicyView": {
+            "type": "object",
+            "properties": {
+                "admins_may_approve": {
+                    "type": "boolean"
+                },
+                "approvals_required": {
+                    "type": "integer"
+                },
+                "threshold_usd": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "updated_by": {
+                    "type": "string"
+                }
+            }
+        },
         "payout.approvalsReply": {
             "type": "object",
             "properties": {
@@ -6188,6 +6544,17 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/payout.ApprovalView"
                     }
+                }
+            }
+        },
+        "payout.approveRequest": {
+            "type": "object",
+            "required": [
+                "decided_by"
+            ],
+            "properties": {
+                "decided_by": {
+                    "type": "string"
                 }
             }
         },
@@ -6215,6 +6582,46 @@ const docTemplate = `{
                         "treasury",
                         "fee_revenue"
                     ]
+                }
+            }
+        },
+        "payout.policyRequest": {
+            "type": "object",
+            "required": [
+                "admins_may_approve",
+                "approvals_required",
+                "requested_by",
+                "threshold_usd"
+            ],
+            "properties": {
+                "admins_may_approve": {
+                    "type": "boolean"
+                },
+                "approvals_required": {
+                    "type": "integer",
+                    "maximum": 3,
+                    "minimum": 0
+                },
+                "requested_by": {
+                    "type": "string"
+                },
+                "threshold_usd": {
+                    "type": "string"
+                }
+            }
+        },
+        "payout.rejectRequest": {
+            "type": "object",
+            "required": [
+                "decided_by"
+            ],
+            "properties": {
+                "decided_by": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string",
+                    "maxLength": 500
                 }
             }
         },

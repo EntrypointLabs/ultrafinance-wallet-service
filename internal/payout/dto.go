@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 )
@@ -62,6 +63,9 @@ type PayoutView struct {
 	FailureCode    *string      `json:"failure_code,omitempty"`
 	CompletedAt    *time.Time   `json:"completed_at,omitempty"`
 	CreatedAt      time.Time    `json:"created_at"`
+
+	ApprovalsRequired int16      `json:"approvals_required,omitempty"`
+	ApprovedAt        *time.Time `json:"approved_at,omitempty"`
 }
 
 // destinationView converts a destination row into its API shape.
@@ -77,6 +81,7 @@ func payoutView(p model.Payout) PayoutView {
 	return PayoutView{
 		ID: p.ID, DestinationID: p.PayoutDestinationID, Source: p.Source, AssetID: p.AssetID, Amount: p.Amount, Status: p.Status,
 		FiatTransferID: p.FiatTransferID, FailureCode: p.FailureCode, CompletedAt: p.CompletedAt, CreatedAt: p.CreatedAt,
+		ApprovalsRequired: p.ApprovalsRequired, ApprovedAt: p.ApprovedAt,
 	}
 }
 
@@ -94,13 +99,59 @@ type proposalRow struct {
 	Threshold  *int      `bun:"threshold"`
 }
 
-// ApprovalView is an open payout with who asked for it and, when the reserve pays it, how many of the reserve's signers approved its transaction so far.
+// DecisionView is one person's approval or rejection of a payout.
+type DecisionView struct {
+	DecidedBy uuid.UUID `json:"decided_by"`
+	Decision  string    `json:"decision"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ApprovalView is a payout with who asked for it, whether it still waits for the business's own people and what they decided, and, when the reserve pays it, how many of the reserve's signers approved its transaction so far.
 type ApprovalView struct {
 	PayoutView
-	RequestedBy    uuid.UUID `json:"requested_by"`
-	ProposalStatus *string   `json:"proposal_status"`
-	Signatures     int       `json:"signatures"`
-	Threshold      *int      `json:"threshold"`
+	RequestedBy      uuid.UUID      `json:"requested_by"`
+	AwaitingApproval bool           `json:"awaiting_approval"`
+	Decisions        []DecisionView `json:"decisions"`
+	ProposalStatus   *string        `json:"proposal_status"`
+	Signatures       int            `json:"signatures"`
+	Threshold        *int           `json:"threshold"`
+}
+
+// policyRequest is the body of PUT /internal/v1/apps/{app_id}/payout-approval-policy: the policy and the console user who saved it.
+type policyRequest struct {
+	ThresholdUSD      *decimal.Decimal `json:"threshold_usd" binding:"required" swaggertype:"string"`
+	ApprovalsRequired *int16           `json:"approvals_required" binding:"required,min=0,max=3"`
+	AdminsMayApprove  *bool            `json:"admins_may_approve" binding:"required"`
+	RequestedBy       uuid.UUID        `json:"requested_by" binding:"required"`
+}
+
+// PolicyView is a business's payout approval policy; approvals_required 0 means approvals are off.
+type PolicyView struct {
+	ThresholdUSD      decimal.Decimal `json:"threshold_usd" swaggertype:"string"`
+	ApprovalsRequired int16           `json:"approvals_required"`
+	AdminsMayApprove  bool            `json:"admins_may_approve"`
+	UpdatedBy         *uuid.UUID      `json:"updated_by"`
+	UpdatedAt         *time.Time      `json:"updated_at"`
+}
+
+// policyView converts a policy row into its API shape; a policy never saved has nobody and no time on it.
+func policyView(p model.PayoutApprovalPolicy, saved bool) PolicyView {
+	view := PolicyView{ThresholdUSD: p.ThresholdUSD, ApprovalsRequired: p.ApprovalsRequired, AdminsMayApprove: p.AdminsMayApprove}
+	if saved {
+		view.UpdatedBy, view.UpdatedAt = &p.UpdatedBy, &p.UpdatedAt
+	}
+	return view
+}
+
+// approveRequest is the body of POST /internal/v1/apps/{app_id}/payouts/{id}/approve: the console user who approves.
+type approveRequest struct {
+	DecidedBy uuid.UUID `json:"decided_by" binding:"required"`
+}
+
+// rejectRequest is the body of POST /internal/v1/apps/{app_id}/payouts/{id}/reject: the console user who rejects and why.
+type rejectRequest struct {
+	DecidedBy uuid.UUID `json:"decided_by" binding:"required"`
+	Reason    string    `json:"reason" binding:"omitempty,max=500"`
 }
 
 // approvalsReply lists a business's open payouts and their signing progress.

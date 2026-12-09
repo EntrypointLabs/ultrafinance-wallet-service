@@ -66,7 +66,7 @@ func (s *Service) DispatchOnce(ctx context.Context, limit int) (int, error) {
 	return done, nil
 }
 
-// dispatch sends one payout, choosing the route from its destination.
+// dispatch sends one payout, choosing the route from its destination; a payout still waiting for approval is left alone.
 func (s *Service) dispatch(ctx context.Context, appID int, id uuid.UUID) error {
 	var proposal *model.Movement
 	var bank *model.Payout
@@ -74,6 +74,9 @@ func (s *Service) dispatch(ctx context.Context, appID int, id uuid.UUID) error {
 		p, ok, err := lockPayout(ctx, tx, appID, id, statusRequested, statusSending)
 		if err != nil || !ok {
 			return err
+		}
+		if awaitsApproval(p) {
+			return nil
 		}
 		if p.Status == statusSending {
 			claimed, err := claimBank(ctx, tx, p)

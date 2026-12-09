@@ -152,7 +152,7 @@ func openPayoutsTo(ctx context.Context, db bun.IDB, appID int, destinationID uui
 // insertPayout writes a new payout, or does nothing when the app already used the idempotency key.
 func insertPayout(ctx context.Context, db bun.IDB, p *model.Payout) (bool, error) {
 	res, err := db.NewInsert().Model(p).
-		Column("app_id", "id", "payout_destination_id", "source", "asset_id", "amount", "idempotency_key", "requested_by").
+		Column("app_id", "id", "payout_destination_id", "source", "asset_id", "amount", "idempotency_key", "requested_by", "approvals_required").
 		On("conflict (app_id, idempotency_key) do nothing").Exec(ctx)
 	return changed(res, err)
 }
@@ -235,12 +235,13 @@ func restampStranded(ctx context.Context, db bun.IDB, p model.Payout, olderThan 
 		Where("fiat_transfer_id is null").Where("updated_at < ?", olderThan).Exec(ctx))
 }
 
-// readyPayouts returns ids of requested payouts whose app may sign, oldest first.
+// readyPayouts returns ids of requested payouts whose app may sign and that wait for no approval, oldest first.
 func readyPayouts(ctx context.Context, db bun.IDB, limit int) ([]model.Payout, error) {
 	var rows []model.Payout
 	err := db.NewSelect().Model(&rows).Column("payout.app_id", "payout.id").
 		Join("join app on app.app_id = payout.app_id").
 		Where("payout.status = ?", statusRequested).Where("app.signing_paused_at is null").
+		Where("(payout.approvals_required = 0 or payout.approved_at is not null)").
 		Apply(waitedOut).OrderExpr("payout.created_at").Limit(int64(limit)).Scan(ctx)
 	return rows, store.Wrap(err)
 }
@@ -364,4 +365,65 @@ func signatureCounts(ctx context.Context, db bun.IDB, proposalIDs []uuid.UUID) (
 		out[r.ProposalID] = r.Signatures
 	}
 	return out, store.Wrap(err)
+}
+
+// getPolicy returns the app's payout approval policy and whether it saved one; with none saved it returns the policy with approvals off.
+func getPolicy(ctx context.Context, db bun.IDB, appID int) (model.PayoutApprovalPolicy, bool, error) {
+	row := model.PayoutApprovalPolicy{AppID: appID}
+	err := db.NewSelect().Model(&row).Where("app_id = ?", appID).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.PayoutApprovalPolicy{AppID: appID}, false, nil
+	}
+	return row, err == nil, store.Wrap(err)
+}
+
+// savePolicy writes the app's payout approval policy over the one it had, if any.
+func savePolicy(ctx context.Context, db bun.IDB, row *model.PayoutApprovalPolicy) error {
+	_, err := db.NewInsert().Model(row).ExcludeColumn("created_at").
+		On("conflict (app_id) do update").
+		Set("threshold_usd = excluded.threshold_usd").
+		Set("approvals_required = excluded.approvals_required").
+		Set("admins_may_approve = excluded.admins_may_approve").
+		Set("updated_by = excluded.updated_by").
+		Set("updated_at = excluded.updated_at").
+		Exec(ctx)
+	return store.Wrap(err)
+}
+
+// decisionBy returns the decision one person made on a payout and whether they made one.
+func decisionBy(ctx context.Context, db bun.IDB, p model.Payout, userID uuid.UUID) (model.PayoutDecision, bool, error) {
+	var row model.PayoutDecision
+	err := db.NewSelect().Model(&row).Where("app_id = ?", p.AppID).Where("payout_id = ?", p.ID).Where("console_user_id = ?", userID).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, false, nil
+	}
+	return row, err == nil, store.Wrap(err)
+}
+
+// insertDecision writes one person's decision on a payout.
+func insertDecision(ctx context.Context, db bun.IDB, d *model.PayoutDecision) error {
+	_, err := db.NewInsert().Model(d).ExcludeColumn("created_at").Exec(ctx)
+	return store.Wrap(err)
+}
+
+// countApprovals returns how many people approved a payout.
+func countApprovals(ctx context.Context, db bun.IDB, p model.Payout) (int, error) {
+	n, err := db.NewSelect().Model((*model.PayoutDecision)(nil)).
+		Where("app_id = ?", p.AppID).Where("payout_id = ?", p.ID).Where("decision = ?", decisionApproved).Count(ctx)
+	return int(n), store.Wrap(err)
+}
+
+// markApproved stamps a payout as approved once, so the dispatcher may send it.
+func markApproved(ctx context.Context, db bun.IDB, p model.Payout) error {
+	_, err := db.NewUpdate().Model((*model.Payout)(nil)).Set("approved_at = now()").Set("updated_at = now()").
+		Where("app_id = ?", p.AppID).Where("id = ?", p.ID).Where("approved_at is null").Exec(ctx)
+	return store.Wrap(err)
+}
+
+// payoutDecisions returns every decision made on the given payouts of one app, oldest first.
+func payoutDecisions(ctx context.Context, db bun.IDB, appID int, payoutIDs []uuid.UUID) ([]model.PayoutDecision, error) {
+	var rows []model.PayoutDecision
+	err := db.NewSelect().Model(&rows).Where("app_id = ?", appID).Where("payout_id in (?)", bun.In(payoutIDs)).
+		OrderExpr("created_at, console_user_id").Scan(ctx)
+	return rows, store.Wrap(err)
 }
