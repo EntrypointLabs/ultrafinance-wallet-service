@@ -53,8 +53,8 @@ type fakeVenue struct {
 // Fills returns three fills: a profit with a fee, a loss with a rebate, and a spot fill whose fee is not USDC.
 func (f *fakeVenue) Fills(_ context.Context, _ string, start, _ time.Time) ([]hyperliquid.Fill, error) {
 	return since(start, []hyperliquid.Fill{
-		{Tid: 1, Time: f.at + 1000, Coin: "ETH", Sz: "0.5", Px: "3000.25", Side: "A", Oid: 77, ClosedPnl: "3.5", Fee: "0.25", FeeToken: "USDC"},
-		{Tid: 2, Time: f.at + 2000, Coin: "ETH", Sz: "1", Px: "2", Side: "B", ClosedPnl: "-1.25", Fee: "-0.01", FeeToken: "USDC"},
+		{Tid: 1, Time: f.at + 1000, Coin: "ETH", Sz: "0.5", Px: "3000.25", Side: "A", StartPosition: "0", Oid: 77, ClosedPnl: "3.5", Fee: "0.25", FeeToken: "USDC"},
+		{Tid: 2, Time: f.at + 2000, Coin: "ETH", Sz: "1", Px: "2", Side: "B", StartPosition: "-0.5", ClosedPnl: "-1.25", Fee: "-0.01", FeeToken: "USDC"},
 		{Tid: 3, Time: f.at + 3000, Coin: "PURR/USDC", Sz: "10", Px: "0.1", ClosedPnl: "0.0", Fee: "0.1", FeeToken: "PURR"},
 	}, func(x hyperliquid.Fill) int64 { return x.Time }), nil
 }
@@ -194,6 +194,10 @@ func TestReplicasPostEachEventOnce(t *testing.T) {
 	require.NoError(t, d.Admin.NewSelect().Table("venue_fill").Column("notional").
 		Where("venue_account_id = ?", first.ID).OrderExpr("filled_at").Scan(ctx, &notional))
 	require.Equal(t, []string{"1500125000", "2000000", "1000000"}, notional)
+	var starts []string
+	require.NoError(t, d.Admin.NewSelect().Table("venue_fill").ColumnExpr("coalesce(start_position::text, '-')").
+		Where("venue_account_id = ?", first.ID).OrderExpr("filled_at").Scan(ctx, &starts))
+	require.Equal(t, []string{"0", "-0.5", "-"}, starts, "the position before each fill, when the venue gave it")
 	feed, err := settlement.Fills(ctx, d.App, "hyperliquid", strings.ToUpper(first.AccountAddress), 2)
 	require.NoError(t, err)
 	require.Len(t, feed, 2, "newest first, up to the limit, the address matched ignoring case")

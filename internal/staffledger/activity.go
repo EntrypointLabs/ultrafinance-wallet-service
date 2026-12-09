@@ -118,8 +118,8 @@ func (t *tally) figures() activityFigures {
 	return out
 }
 
-// productOf returns the product a venue's trades count as.
-func productOf(venue string) string {
+// ProductOf returns the product a venue's trades count as.
+func ProductOf(venue string) string {
 	if p, ok := venueProducts[venue]; ok {
 		return p
 	}
@@ -288,7 +288,7 @@ func summarise(from, to time.Time, trades []trade) activityReply {
 	days := map[string]*tally{}
 	dayProducts := map[string]map[string]*tally{}
 	for _, tr := range trades {
-		product := productOf(tr.venue)
+		product := ProductOf(tr.venue)
 		day := tr.at.UTC().Format(time.DateOnly)
 		everyone.add(tr)
 		tallyOf(products, product).add(tr)
@@ -301,7 +301,7 @@ func summarise(from, to time.Time, trades []trade) activityReply {
 	}
 	out := activityReply{From: from, To: to, Traders: len(everyone.traders), Products: productViews(products), Venues: []venueActivityView{}, Days: []dayActivityView{}}
 	for _, venue := range sortedKeys(venues) {
-		out.Venues = append(out.Venues, venueActivityView{Venue: venue, Product: productOf(venue), activityFigures: venues[venue].figures()})
+		out.Venues = append(out.Venues, venueActivityView{Venue: venue, Product: ProductOf(venue), activityFigures: venues[venue].figures()})
 	}
 	for _, day := range sortedKeys(days) {
 		out.Days = append(out.Days, dayActivityView{Date: day, Traders: len(days[day].traders), Products: productViews(dayProducts[day])})

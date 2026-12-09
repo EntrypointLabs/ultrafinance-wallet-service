@@ -73,6 +73,84 @@ definitions:
     - amount
     - reason_code
     type: object
+  copytrade.Accrual:
+    properties:
+      amount:
+        type: string
+      customer_id:
+        type: string
+      ref:
+        type: string
+    required:
+    - amount
+    - customer_id
+    - ref
+    type: object
+  copytrade.Fill:
+    properties:
+      created_at:
+        type: string
+      customer_id:
+        type: string
+      external_ref:
+        type: string
+      filled_at:
+        type: string
+      notional:
+        type: string
+      price:
+        type: string
+      side:
+        type: string
+      size:
+        type: string
+      start_position:
+        type: string
+      symbol:
+        type: string
+      venue:
+        type: string
+    type: object
+  copytrade.Posted:
+    properties:
+      transaction_id:
+        type: string
+    type: object
+  copytrade.Settlement:
+    properties:
+      business_amount:
+        type: string
+      ref:
+        type: string
+      trader_amount:
+        type: string
+      trader_customer_id:
+        type: string
+    required:
+    - ref
+    - trader_customer_id
+    type: object
+  copytrade.Summary:
+    properties:
+      copy_fees_earned:
+        type: string
+      customer_id:
+        type: string
+      equity:
+        type: string
+      products_30d:
+        items:
+          type: string
+        type: array
+      realised_pnl:
+        type: string
+      realised_pnl_30d:
+        type: string
+      summarised_until:
+        type: string
+      volume_30d:
+        type: string
+    type: object
   deposit.ReturnView:
     properties:
       completed_at:
@@ -166,6 +244,15 @@ definitions:
       items:
         items:
           $ref: '#/definitions/builderfee.Sweep'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-copytrade_Fill:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/copytrade.Fill'
         type: array
       next:
         type: string
@@ -4604,6 +4691,126 @@ paths:
       summary: Signup cohorts of a business (service)
       tags:
       - internal
+  /internal/v1/apps/{app_id}/copy-fees/accruals:
+    post:
+      consumes:
+      - application/json
+      description: 'For the vendoring service''s copy trading engine. Posts copy_fee_accrual:
+        amount (USDC base units) from the copier''s balance into the business''s copy
+        fees payable. ref is the engine''s own name for the fee; the posting is keyed
+        by it, so a repeat returns the first transaction. A copier whose balance is
+        too small answers 402 insufficient_funds and nothing is posted. Needs a token
+        from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Retry key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The fee
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/copytrade.Accrual'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/copytrade.Posted'
+        "400":
+          description: Missing or invalid field
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "402":
+          description: The copier's balance is too small (insufficient_funds)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business or customer
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: The ref was used for a different fee
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Accrue a copy fee (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/copy-fees/settlements:
+    post:
+      consumes:
+      - application/json
+      description: 'For the vendoring service''s copy trading engine. Posts copy_fee_settlement:
+        trader_amount plus business_amount (USDC base units) out of the business''s
+        copy fees payable, trader_amount into the trader''s balance and business_amount
+        into the business''s fee revenue. ref is the engine''s own name for the settlement;
+        the posting is keyed by it, so a repeat returns the first transaction. More
+        than the payable holds answers 402 insufficient_funds and nothing is posted.
+        Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write
+        and an Idempotency-Key.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Retry key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The settlement
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/copytrade.Settlement'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/copytrade.Posted'
+        "400":
+          description: Missing or invalid field
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "402":
+          description: The payable holds too little (insufficient_funds)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business or trader
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: The ref was used for a different settlement
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Settle copy fees (service)
+      tags:
+      - internal
   /internal/v1/apps/{app_id}/customer-figures:
     get:
       description: 'For the vendoring console''s customer list. For each named customer
@@ -4702,6 +4909,51 @@ paths:
       security:
       - ServiceAuth: []
       summary: List customers' wallets
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/customers/{customer_id}/trading-summary:
+    get:
+      description: For the vendoring service's copy trading engine and console. equity
+        is the customer's USDC balance in the ledger (realised, so open positions
+        count at cost); realised_pnl and realised_pnl_30d are Hyperliquid and Phoenix
+        results after venue and business fees, all time and in the last 30 days; volume_30d
+        is the notional of their fills in the last 30 days; products_30d the products
+        they traded then; copy_fees_earned the copy fees paid to them as a trader.
+        Amounts are USDC base units. Needs a token from the vendoring service (VENDORING_ISSUER)
+        with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Customer id
+        in: path
+        name: customer_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/copytrade.Summary'
+        "400":
+          description: customer_id is not an id
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Trading summary of a customer (service)
       tags:
       - internal
   /internal/v1/apps/{app_id}/customers/{id}/hyperliquid/sign:
@@ -4941,6 +5193,60 @@ paths:
       security:
       - ServiceAuth: []
       summary: Create a business's deposit addresses (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/fills:
+    get:
+      description: For the vendoring service's copy trading engine, and any service
+        that follows fills. The business's Hyperliquid and Phoenix fills as settlement
+        recorded them, oldest recorded first, after the fill named by after and after_ref.
+        side is buy or sell (null for fills settled before sides were recorded); start_position
+        is the signed position before the fill when the venue gives it (Hyperliquid)
+        and null otherwise. notional is USDC base units. A fill can be recorded a
+        little after an earlier recorded one commits, so a follower should read again
+        from slightly before its last position and drop repeats by external_ref. Needs
+        a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: created_at of the last fill read, RFC 3339 with fractions; leave
+          out to start at the first
+        in: query
+        name: after
+        type: string
+      - description: external_ref of the last fill read
+        in: query
+        name: after_ref
+        type: string
+      - description: Page size, 1 to 500, default 500
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-copytrade_Fill'
+        "400":
+          description: after or limit is not valid
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Fills of a business, in recorded order (service)
       tags:
       - internal
   /internal/v1/apps/{app_id}/liquidations:

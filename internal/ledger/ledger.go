@@ -45,6 +45,7 @@ const (
 	AccountReconciliationDifference = "reconciliation_difference"
 	AccountCustomerPosition         = "customer_position"
 	AccountPositionHolding          = "position_holding"
+	AccountCopyFeePayable           = "copy_fee_payable"
 )
 
 // These are the kinds of ledger transaction, one per business event.
@@ -87,6 +88,8 @@ const (
 	KindReferralReward           = "referral_reward"
 	KindBuilderSweep             = "builder_sweep"
 	KindPositionCost             = "position_cost"
+	KindCopyFeeAccrual           = "copy_fee_accrual"
+	KindCopyFeeSettlement        = "copy_fee_settlement"
 )
 
 // These are the kinds of caller a ledger transaction records.

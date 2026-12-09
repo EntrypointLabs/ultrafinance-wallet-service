@@ -113,16 +113,17 @@ type event struct {
 	fill       *fillTrade
 }
 
-// fillTrade is what a fill traded: market, size, price, notional in USDC base units, when known its side, order id and fee in decimal USDC, and the side a liquidation closed.
+// fillTrade is what a fill traded: market, size, price, notional in USDC base units, when known its side, order id, fee in decimal USDC and the position before it, and the side a liquidation closed.
 type fillTrade struct {
-	symbol     string
-	size       string
-	price      string
-	notional   model.Amount
-	side       string
-	orderID    string
-	fee        string
-	liquidated string
+	symbol        string
+	size          string
+	price         string
+	notional      model.Amount
+	side          string
+	orderID       string
+	fee           string
+	startPosition *string
+	liquidated    string
 }
 
 // venueFill is one settled fill's trade, written once with its posts.
@@ -141,6 +142,7 @@ type venueFill struct {
 	Side           *string      `bun:"side"`
 	OrderID        *string      `bun:"order_id"`
 	Fee            *string      `bun:"fee"`
+	StartPosition  *string      `bun:"start_position"`
 	FilledAt       time.Time    `bun:"filled_at"`
 }
 
@@ -483,6 +485,7 @@ func fillEvent(f hyperliquid.Fill, acc account) (event, error) {
 	}
 	if traded != nil {
 		traded.side = map[string]string{"B": sideBuy, "A": sideSell}[f.Side]
+		traded.startPosition = ledger.Nullable(f.StartPosition)
 		if f.Oid > 0 {
 			traded.orderID = strconv.FormatInt(f.Oid, 10)
 		}
@@ -581,7 +584,7 @@ func (w *Worker) recordFill(ctx context.Context, db bun.IDB, acc account, va mod
 	row := venueFill{
 		AppID: va.AppID, ExternalRef: externalRef(e, acc), VenueAccountID: va.ID, CustomerID: va.CustomerID,
 		Venue: va.Venue, Symbol: e.fill.symbol, Size: e.fill.size, Price: e.fill.price, Notional: e.fill.notional,
-		Side: ledger.Nullable(e.fill.side), OrderID: ledger.Nullable(e.fill.orderID), Fee: ledger.Nullable(e.fill.fee), FilledAt: time.UnixMilli(e.at).UTC(),
+		Side: ledger.Nullable(e.fill.side), OrderID: ledger.Nullable(e.fill.orderID), Fee: ledger.Nullable(e.fill.fee), StartPosition: e.fill.startPosition, FilledAt: time.UnixMilli(e.at).UTC(),
 	}
 	if _, err := db.NewInsert().Model(&row).On("conflict (app_id, external_ref) do nothing").Exec(ctx); err != nil {
 		return fmt.Errorf("settlement: record fill: %w", err)

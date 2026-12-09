@@ -3725,6 +3725,172 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/apps/{app_id}/copy-fees/accruals": {
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring service's copy trading engine. Posts copy_fee_accrual: amount (USDC base units) from the copier's balance into the business's copy fees payable. ref is the engine's own name for the fee; the posting is keyed by it, so a repeat returns the first transaction. A copier whose balance is too small answers 402 insufficient_funds and nothing is posted. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Accrue a copy fee (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Retry key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The fee",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/copytrade.Accrual"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/copytrade.Posted"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing or invalid field",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "402": {
+                        "description": "The copier's balance is too small (insufficient_funds)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business or customer",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The ref was used for a different fee",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/copy-fees/settlements": {
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring service's copy trading engine. Posts copy_fee_settlement: trader_amount plus business_amount (USDC base units) out of the business's copy fees payable, trader_amount into the trader's balance and business_amount into the business's fee revenue. ref is the engine's own name for the settlement; the posting is keyed by it, so a repeat returns the first transaction. More than the payable holds answers 402 insufficient_funds and nothing is posted. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Settle copy fees (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Retry key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The settlement",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/copytrade.Settlement"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/copytrade.Posted"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing or invalid field",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "402": {
+                        "description": "The payable holds too little (insufficient_funds)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business or trader",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "The ref was used for a different settlement",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/apps/{app_id}/customer-figures": {
             "get": {
                 "security": [
@@ -3856,6 +4022,65 @@ const docTemplate = `{
                     },
                     "429": {
                         "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/customers/{customer_id}/trading-summary": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring service's copy trading engine and console. equity is the customer's USDC balance in the ledger (realised, so open positions count at cost); realised_pnl and realised_pnl_30d are Hyperliquid and Phoenix results after venue and business fees, all time and in the last 30 days; volume_30d is the notional of their fills in the last 30 days; products_30d the products they traded then; copy_fees_earned the copy fees paid to them as a trader. Amounts are USDC base units. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Trading summary of a customer (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Customer id",
+                        "name": "customer_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/copytrade.Summary"
+                        }
+                    },
+                    "400": {
+                        "description": "customer_id is not an id",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4148,6 +4373,76 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "The platform wallets are not set up yet (code not_configured)",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/fills": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring service's copy trading engine, and any service that follows fills. The business's Hyperliquid and Phoenix fills as settlement recorded them, oldest recorded first, after the fill named by after and after_ref. side is buy or sell (null for fills settled before sides were recorded); start_position is the signed position before the fill when the venue gives it (Hyperliquid) and null otherwise. notional is USDC base units. A fill can be recorded a little after an earlier recorded one commits, so a follower should read again from slightly before its last position and drop repeats by external_ref. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Fills of a business, in recorded order (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "created_at of the last fill read, RFC 3339 with fractions; leave out to start at the first",
+                        "name": "after",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "external_ref of the last fill read",
+                        "name": "after_ref",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 500, default 500",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-copytrade_Fill"
+                        }
+                    },
+                    "400": {
+                        "description": "after or limit is not valid",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -7188,6 +7483,124 @@ const docTemplate = `{
                 }
             }
         },
+        "copytrade.Accrual": {
+            "type": "object",
+            "required": [
+                "amount",
+                "customer_id",
+                "ref"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "customer_id": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "copytrade.Fill": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "customer_id": {
+                    "type": "string"
+                },
+                "external_ref": {
+                    "type": "string"
+                },
+                "filled_at": {
+                    "type": "string"
+                },
+                "notional": {
+                    "type": "string"
+                },
+                "price": {
+                    "type": "string"
+                },
+                "side": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "string"
+                },
+                "start_position": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "copytrade.Posted": {
+            "type": "object",
+            "properties": {
+                "transaction_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "copytrade.Settlement": {
+            "type": "object",
+            "required": [
+                "ref",
+                "trader_customer_id"
+            ],
+            "properties": {
+                "business_amount": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                },
+                "trader_amount": {
+                    "type": "string"
+                },
+                "trader_customer_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "copytrade.Summary": {
+            "type": "object",
+            "properties": {
+                "copy_fees_earned": {
+                    "type": "string"
+                },
+                "customer_id": {
+                    "type": "string"
+                },
+                "equity": {
+                    "type": "string"
+                },
+                "products_30d": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "realised_pnl": {
+                    "type": "string"
+                },
+                "realised_pnl_30d": {
+                    "type": "string"
+                },
+                "summarised_until": {
+                    "type": "string"
+                },
+                "volume_30d": {
+                    "type": "string"
+                }
+            }
+        },
         "deposit.ReturnView": {
             "type": "object",
             "properties": {
@@ -7329,6 +7742,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/builderfee.Sweep"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-copytrade_Fill": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/copytrade.Fill"
                     }
                 },
                 "next": {

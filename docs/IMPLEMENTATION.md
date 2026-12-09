@@ -129,6 +129,15 @@ Before calling Privy, a venue, Safe, Squads, Circle or a fiat provider, the call
 - HyperCore compares withdrawable USDC, not account value, because unrealised profit is never in the ledger. The builder wallet adds its unclaimed rewards. A customer's Solana wallet is compared with its position_holding against USDC plus tokens at cost.
 - Phoenix is compared through its API, not the chain: the trader's settled quote collateral (`/v1/trader/state`) summed over every subaccount so cross/isolated moves cancel, against the venue_holding settlement books (collateral moves, realised pnl less fees, settled funding). Unrealised pnl, unsettled funding and spot collateral are on neither side. A customer is skipped while Phoenix shows events newer than the settlement cursor, a stream is stalled, a movement on their Solana address is in flight, or the API fails. Liquidations and swaps in the collateral history show as mismatches, as they should. Other Solana venues (World) are not compared separately; their USDC is the shared wallet's. `CheckWallet` runs one wallet on demand, for example before a large payout.
 
+## copytrade
+
+- Serves the vendoring copy trading engine. The fill feed pages `venue_fill` by `(created_at, external_ref)`; settlement stamps `created_at` at its transaction's start and may commit later, so the feed is at-least-once in practice and the reader re-reads a short overlap and drops repeats. It is meant as the one read path for anything that follows fills.
+- Settlement records `side` (Hyperliquid's `B`/`A`, Phoenix's sign of the size) and `start_position` (Hyperliquid `startPosition`; Phoenix gives none, so null) on each new fill. Older fills have neither.
+- `copy_fee_payable` is a business-owned USDC account with no customer, counted with the business's own balances in `ledger_post()`'s owner check, so both copy fee kinds net to zero. The migration replaces `ledger_post()` with that one list changed and inserts the posting rules as `ledger_owner`, whose triggers refuse anyone else.
+- Keys are `ledger.Key(kind, app, ref)`; the vendoring engine builds `ref` from the follow and the event (a closed position, a day, a month, a settlement period), so its retries post once.
+- Each fee posting writes one `copy_fee.accrued` or `copy_fee.settled` audit event, by the system actor `copy-engine`, in the same transaction and only when its key is new, so a retry adds neither a posting nor an event.
+- **Open**: fees move owner balances only. The fee's USDC stays in the copier's venue account, the trader's share is credited to their balance without coins arriving in their account, and a copier who later loses more than their reduced balance would stall their settlement stream at the ledger's floor until staff act. Moving the coins (a customer return from the copier and a funding of the trader) is not built.
+
 ## referral
 
 Rules are owned by the vendoring service and only read here; the README has the reward rules. A code's own rate replaces the setting, and a code rate of 0 switches that reward off for the code. A link in review earns nothing until made active and then picks up what it missed. Rows are never deleted.

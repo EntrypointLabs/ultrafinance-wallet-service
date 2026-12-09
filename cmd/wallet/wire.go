@@ -35,6 +35,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/builderfee"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/chainreader"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/config"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/copytrade"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/deposit"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/eventsample"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/fees"
@@ -407,6 +408,7 @@ func (a *app) modules() []httpapi.Module {
 		eventsample.Module,
 		allocation.Module(a.allocation, movementCaller, idem),
 		referral.Module(referral.NewService(a.db.app.DB), movementCaller, idem),
+		copytrade.Module(idem),
 		builderfee.Module(builderfee.NewSweeper(a.db.app.DB, a.mover)),
 		movement.Module(movementCaller),
 		payout.Module(a.payouts, payoutCaller, idem),

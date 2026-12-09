@@ -414,6 +414,8 @@ var audited = map[string]string{
 	"POST /internal/v1/apps/:app_id/deposit-addresses":                "deposit_address.created",
 	"POST /v1/referral-rewards/:id/cancel":                            "referral.reward_cancelled",
 	"POST /internal/v1/apps/:app_id/referral-rewards/:id/cancel":      "referral.reward_cancelled",
+	"POST /internal/v1/apps/:app_id/copy-fees/accruals":               "copy_fee.accrued",
+	"POST /internal/v1/apps/:app_id/copy-fees/settlements":            "copy_fee.settled",
 	"POST /internal/v1/apps/:app_id/referral-rewards/:id/paid":        "referral.reward_marked_paid",
 	"POST /v1/referral-rewards/:id/paid":                              "referral.reward_marked_paid",
 	"POST /v1/treasury/deposit-addresses":                             "deposit_address.created",

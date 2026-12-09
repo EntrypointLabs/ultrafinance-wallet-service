@@ -190,6 +190,14 @@ COMPLIANCE mode already stops anyone deleting or shortening a lock before its da
 
 No plain `s3:ListBucket`, no delete, no retention or legal-hold actions; `s3:ListBucketVersions` is limited to the `ledger/` prefix and is needed to find each key's oldest version. The bucket policy above denies `s3:DeleteObject` and `s3:DeleteObjectVersion` to everyone, so no delete marker can be placed in the first place. The verifier can run under a separate read-only role with only the `Get*` actions, the same `s3:ListBucketVersions` grant and `kms:Decrypt`. Prefer the task or instance role; leave `ANCHOR_S3_ACCESS_KEY_ID` empty. For R2 or MinIO set `ANCHOR_S3_ENDPOINT` and `ANCHOR_S3_PATH_STYLE=true`; the store must support Object Lock and conditional writes.
 
+## Copy trading
+
+The vendoring service runs copy trading; this service gives it fills, customer figures and the ledger for fees, all under `/internal/v1/apps/{app_id}/...` and only for `VENDORING_ISSUER`. [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) has the design notes.
+
+- **Fill feed** (`GET .../fills?after=&after_ref=&limit=`, `wallet:read`): the business's Hyperliquid and Phoenix fills in the order settlement recorded them, each with its side (`buy`/`sell`) and, on Hyperliquid, the signed position before it (`start_position`). It reads `venue_fill`, so it does not matter whether a fill came from a venue stream or was written any other way. A fill can commit a moment after a later-recorded one, so readers go back a little and drop repeats by `external_ref`.
+- **Trading summary** (`GET .../customers/{customer_id}/trading-summary`, `wallet:read`): the customer's USDC balance in the ledger, realised Hyperliquid and Phoenix results after fees (all time and 30 days), 30-day fill volume, the products traded in 30 days, and the copy fees paid to them as a trader.
+- **Copy fees** (`POST .../copy-fees/accruals` and `.../copy-fees/settlements`, `wallet:write` and an `Idempotency-Key`): `copy_fee_accrual` moves a fee from the copier's `customer_balance` into the business's `copy_fee_payable`; `copy_fee_settlement` pays accrued fees out of it to the trader's `customer_balance` and the business's `business_fee_revenue`. Both are keyed by the engine's own `ref`, so a repeat returns the first transaction, and both answer `402 insufficient_funds` without posting when a balance is too small. They are owner-side moves: the USDC stays in the copier's venue account until it is moved like any other balance.
+
 ## Referral rewards
 
 The vendoring service keeps each business's referral rules, codes and links; `internal/referral` works out what each link earns and pays it. [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) has the design notes.
