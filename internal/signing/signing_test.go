@@ -50,6 +50,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/providercall"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/testdb"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/tradepolicy"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/cctp"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/evm"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/hyperliquid"
@@ -1332,6 +1333,91 @@ func TestTradeLimits(t *testing.T) {
 		require.ErrorAs(t, SetAppTradingLimits(ctx, f.d.App.DB, 999999, staff.ID, AppTradingLimits{}, "x"), &he)
 		require.Equal(t, http.StatusNotFound, he.Status)
 	})
+}
+
+// TestPolicyLeverageCaps checks the policy's app-wide and asset-class leverage caps hold Hyperliquid and Solana opening orders, and never closing ones.
+func TestPolicyLeverageCaps(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	app := testdb.App(t, f.d.Admin)
+	account := "0x0000000000000000000000000000000000000001"
+	markets := newMarkets()
+	markets.markets = append(markets.markets, hyperliquid.PerpMarket{Asset: 3, Name: "AAPLx", MaxLeverage: 30, Mid: decimal.NewFromInt(100)})
+	limits := f.tradeLimits(markets, nil)
+	f.enablePerps(app, nil)
+	f.listMarket(app, "BTC", "listed", nil, true, nil)
+	f.listMarket(app, "AAPLx", "listed", nil, true, nil)
+	f.listVenueMarket(app, "phoenix", "perps", "XAU-PERP", "listed", 20, true, nil)
+	f.listVenueMarket(app, "phoenix", "perps", "SOL-PERP", "listed", 20, true, nil)
+	check := func(action []byte) error {
+		t.Helper()
+		hl, _ := newHyperCore(t)
+		a, err := hl.TradeAction(action, time.Now().UnixMilli(), time.Now())
+		require.NoError(t, err)
+		return limits.Check(ctx, app.AppID, 0, account, a)
+	}
+	phoenix := func(market, leverage string) error {
+		return limits.CheckSolana(ctx, app.AppID, 0, SolanaOrder{Venue: "phoenix", Market: market, Leverage: usdc(leverage), NotionalUSDC: usdc("100")})
+	}
+
+	require.NoError(t, check(packLeverage(t, 0, 50)), "no policy: only the venue's cap of 50")
+	require.NoError(t, phoenix("XAU-PERP", "20"))
+
+	testdb.TradingPolicy(t, f.d.Admin, app.AppID, map[string]any{"max_leverage": 20})
+	require.NoError(t, check(packLeverage(t, 0, 20)))
+	require.ErrorIs(t, check(packLeverage(t, 0, 21)), ErrTradeRefused, "the policy's cap of 20 for every market")
+	require.ErrorIs(t, check(packLeverage(t, 3, 21)), ErrTradeRefused, "the same cap on a stock market")
+	require.NoError(t, phoenix("XAU-PERP", "20"))
+
+	testdb.TradingPolicy(t, f.d.Admin, app.AppID, map[string]any{"max_leverage": 20, "max_leverage_crypto": 10, "max_leverage_stocks": 2, "max_leverage_commodities": 3})
+	require.NoError(t, check(packLeverage(t, 0, 10)))
+	require.ErrorIs(t, check(packLeverage(t, 0, 11)), ErrTradeRefused, "the crypto cap of 10 on BTC")
+	require.NoError(t, check(packLeverage(t, 3, 2)))
+	require.ErrorIs(t, check(packLeverage(t, 3, 3)), ErrTradeRefused, "the stocks cap of 2 on AAPLx")
+	require.NoError(t, phoenix("XAU-PERP", "3"))
+	require.ErrorIs(t, phoenix("XAU-PERP", "4"), ErrTradeRefused, "the commodities cap of 3 on a Solana gold market")
+	require.NoError(t, phoenix("SOL-PERP", "10"))
+	require.ErrorIs(t, phoenix("SOL-PERP", "11"), ErrTradeRefused, "the crypto cap of 10 on a Solana market")
+	require.NoError(t, limits.CheckSolana(ctx, app.AppID, 0, SolanaOrder{Venue: "phoenix", Market: "XAU-PERP", ReduceOnly: true}), "closing is never held to a cap")
+
+	f.listVenueMarket(app, "phoenix", "perps", "NVDA-PERP", "listed", 20, true, nil)
+	require.NoError(t, phoenix("NVDA-PERP", "10"), "with no class from the venue the symbol reads as crypto")
+	require.ErrorIs(t, phoenix("NVDA-PERP", "11"), ErrTradeRefused)
+	_, err := f.d.Admin.ExecContext(ctx, "update market set asset_class = 'equities' where venue = 'phoenix' and symbol = 'NVDA-PERP'")
+	require.NoError(t, err)
+	require.NoError(t, phoenix("NVDA-PERP", "2"))
+	require.ErrorIs(t, phoenix("NVDA-PERP", "3"), ErrTradeRefused, "the venue calls it equities, so the stocks cap of 2 applies")
+	_, err = f.d.Admin.ExecContext(ctx, "update market set asset_class = 'commodities' where venue = 'hyperliquid' and symbol = 'BTC'")
+	require.NoError(t, err)
+	require.NoError(t, check(packLeverage(t, 0, 3)))
+	require.ErrorIs(t, check(packLeverage(t, 0, 4)), ErrTradeRefused, "the venue's class decides on Hyperliquid too")
+	_, err = f.d.Admin.ExecContext(ctx, "update market set asset_class = null where venue = 'hyperliquid' and symbol = 'BTC'")
+	require.NoError(t, err)
+
+	markets.mu.Lock()
+	markets.leverage = 15
+	markets.mu.Unlock()
+	err = check(packOrders(t, limitOrder(0, true, "101")))
+	var above LeverageAboveCapError
+	require.ErrorAs(t, err, &above, "an opening order while the account's leverage is above the policy's cap")
+	require.Equal(t, "10", above.Cap.String())
+	require.Equal(t, 15, above.Current)
+	require.NoError(t, check(packOrders(t, testWire{Asset: 0, Price: "99", Size: "1", ReduceOnly: true, OrderType: map[string]any{"limit": map[string]any{"tif": "Ioc"}}})), "closing is fine")
+
+	testdb.TradingPolicy(t, f.d.Admin, app.AppID, map[string]any{"max_leverage_stocks": 2})
+	require.NoError(t, check(packOrders(t, limitOrder(0, true, "101"))), "a stocks cap does not touch BTC")
+	require.NoError(t, check(packLeverage(t, 0, 50)))
+	require.ErrorIs(t, check(packLeverage(t, 3, 3)), ErrTradeRefused)
+
+	shared := tradepolicy.New(f.d.App.DB, time.Minute)
+	kept := f.tradeLimits(markets, nil).WithPolicies(shared)
+	hl, _ := newHyperCore(t)
+	raise, err := hl.TradeAction(packLeverage(t, 0, 50), time.Now().UnixMilli(), time.Now())
+	require.NoError(t, err)
+	require.NoError(t, kept.Check(ctx, app.AppID, 0, account, raise))
+	testdb.TradingPolicy(t, f.d.Admin, app.AppID, map[string]any{"max_leverage": 5})
+	require.NoError(t, kept.Check(ctx, app.AppID, 0, account, raise), "a shared reader keeps the policy for its cache time")
+	require.ErrorIs(t, check(packLeverage(t, 0, 6)), ErrTradeRefused, "a reader that keeps nothing sees the new cap at once")
 }
 
 // solanaTill creates an active Solana till with a fresh key and returns it with its public key.

@@ -1,7 +1,7 @@
 // The business's trading rules an order must pass before the customer's wallet signs: product on, a prediction buy's
-// venue switched on in vendoring (sells always pass), market listed and enabled, leverage and price within bounds, and
-// each opening order within the order and 24-hour turnover caps. Turnover check, signature and record share one
-// customer lock; the shared signing rate and the venue switches fail closed. Limits live in app_trading_limit.
+// venue switched on in vendoring (sells always pass), market listed and enabled, leverage (the business's policy caps
+// included) and price within bounds, and each opening order within the order and 24-hour turnover caps. Turnover
+// check, signature and record share one customer lock; the signing rate and venue switches fail closed.
 
 package signing
 
@@ -25,6 +25,7 @@ import (
 	"github.com/uptrace/bun/driver/pgdriver"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/providercall"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/tradepolicy"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/hyperliquid"
 )
 
@@ -145,6 +146,13 @@ type TradeLimits struct {
 	perps map[int]perpCache[map[int]hyperliquid.PerpMarket]
 
 	predictionVenues PredictionVenues
+	policies         *tradepolicy.Reader
+}
+
+// WithPolicies sets the shared reader of the businesses' trading policies; without it each check reads the policy itself.
+func (l *TradeLimits) WithPolicies(p *tradepolicy.Reader) *TradeLimits {
+	l.policies = p
+	return l
 }
 
 // WithPredictionVenues sets where the business's prediction venue switches are read; without it every prediction order is refused.
@@ -194,7 +202,7 @@ func NewTradeLimits(db bun.IDB, markets Markets, rates middleware.RateLimitStore
 	if rates == nil {
 		rates = middleware.NewMemoryRateLimitStore(middleware.DefaultRateLimitMaxKeys, middleware.DefaultRateLimitIdleTTL)
 	}
-	return &TradeLimits{db: db, markets: markets, rates: rates, cfg: cfg}
+	return &TradeLimits{db: db, markets: markets, rates: rates, cfg: cfg, policies: tradepolicy.New(db, 0)}
 }
 
 // appLimits are one app's band, signing rate, largest order and daily turnover per customer after defaults are applied.
@@ -273,6 +281,10 @@ func (l *TradeLimits) Check(ctx context.Context, appID int, tier int16, account 
 	if err != nil {
 		return err
 	}
+	policy, err := l.policies.For(ctx, appID)
+	if err != nil {
+		return err
+	}
 	for _, o := range action.Orders {
 		m, rule, err := l.market(ctx, appID, o.Asset)
 		if err != nil {
@@ -291,7 +303,7 @@ func (l *TradeLimits) Check(ctx context.Context, appID int, tier int16, account 
 		if err != nil {
 			return fmt.Errorf("%w: leverage on %s: %v", ErrMarketDataUnavailable, m.Name, err)
 		}
-		if limit := leverageCap(m.MaxLeverage, rule, product, tierCap); limit.IsPositive() && decimal.NewFromInt(int64(current)).GreaterThan(limit) {
+		if limit := leverageCap(m.MaxLeverage, rule, product, tierCap, policy, m.Name); limit.IsPositive() && decimal.NewFromInt(int64(current)).GreaterThan(limit) {
 			return LeverageAboveCapError{Asset: o.Asset, Coin: m.Name, Current: current, Cap: limit}
 		}
 	}
@@ -303,7 +315,7 @@ func (l *TradeLimits) Check(ctx context.Context, appID int, tier int16, account 
 		if m.Delisted || rule.Status == "delisted" {
 			return fmt.Errorf("%w: %s is delisted", ErrTradeRefused, m.Name)
 		}
-		if limit := leverageCap(m.MaxLeverage, rule, product, tierCap); limit.IsPositive() && decimal.NewFromInt(int64(lev.Leverage)).GreaterThan(limit) {
+		if limit := leverageCap(m.MaxLeverage, rule, product, tierCap, policy, m.Name); limit.IsPositive() && decimal.NewFromInt(int64(lev.Leverage)).GreaterThan(limit) {
 			return fmt.Errorf("%w: %dx leverage on %s is above the %sx cap", ErrTradeRefused, lev.Leverage, m.Name, limit)
 		}
 	}
@@ -463,19 +475,7 @@ func (l *TradeLimits) productFor(ctx context.Context, appID int, product string)
 
 // tierCap returns the leverage cap of the customer's tier in its newest version already in force, or nil for none.
 func (l *TradeLimits) tierCap(ctx context.Context, appID int, tier int16) (*decimal.Decimal, error) {
-	var row struct {
-		MaxLeverage *decimal.Decimal `bun:"max_leverage"`
-	}
-	err := l.db.NewSelect().Table("tier_limit").Column("max_leverage").
-		Where("app_id = ?", appID).
-		Where("tier = ?", tier).
-		Where("effective_at <= now()").
-		OrderExpr("version DESC").
-		Limit(1).
-		Scan(ctx, &row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	row, err := tradepolicy.TierFor(ctx, l.db, appID, tier)
 	return row.MaxLeverage, err
 }
 
@@ -483,6 +483,7 @@ func (l *TradeLimits) tierCap(ctx context.Context, appID int, tier int16) (*deci
 type marketRule struct {
 	Status     string           `bun:"status"`
 	VenueMax   *decimal.Decimal `bun:"venue_max_leverage"`
+	AssetClass sql.NullString   `bun:"asset_class"`
 	AppEnabled bool             `bun:"enabled"`
 	AppMax     *decimal.Decimal `bun:"max_leverage"`
 }
@@ -507,7 +508,7 @@ func (l *TradeLimits) marketFor(ctx context.Context, appID int, venue, product, 
 	err := l.db.NewSelect().
 		TableExpr("market AS m").
 		Join("JOIN app_market AS am ON am.market_id = m.id").
-		ColumnExpr("m.status, m.venue_max_leverage, am.enabled, am.max_leverage").
+		ColumnExpr("m.status, m.venue_max_leverage, m.asset_class, am.enabled, am.max_leverage").
 		Where("am.app_id = ?", appID).
 		Where("m.venue = ?", venue).
 		Where("m.product = ?", product).
@@ -625,20 +626,17 @@ func firesNow(o hyperliquid.TradeOrder, mid decimal.Decimal) bool {
 	return mid.LessThanOrEqual(o.Trigger.TriggerPx)
 }
 
-// leverageCap is the lowest of the venue's live, our, the app's and the tier's leverage caps, or zero when none is set.
-func leverageCap(venueMax int, rule marketRule, product productRule, tierCap *decimal.Decimal) decimal.Decimal {
-	caps := []*decimal.Decimal{rule.VenueMax, rule.AppMax, product.Ceiling, tierCap}
+// leverageCap is the lowest of the venue's live, our, the app's, the tier's and the policy's (every market and the market's asset class) caps, or zero when none is set.
+func leverageCap(venueMax int, rule marketRule, product productRule, tierCap *decimal.Decimal, policy tradepolicy.Policy, symbol string) decimal.Decimal {
+	caps := []*decimal.Decimal{rule.VenueMax, rule.AppMax, product.Ceiling, tierCap, policy.MaxLeverage, policy.SymbolCap(symbol, rule.AssetClass.String)}
 	if venueMax > 0 {
 		venue := decimal.NewFromInt(int64(venueMax))
 		caps = append(caps, &venue)
 	}
-	limit := decimal.Zero
-	for _, c := range caps {
-		if c != nil && c.IsPositive() && (limit.IsZero() || c.LessThan(limit)) {
-			limit = *c
-		}
+	if limit := tradepolicy.Lowest(caps...); limit != nil {
+		return *limit
 	}
-	return limit
+	return decimal.Zero
 }
 
 // AppTradingLimits is one business's own price band, signing rate, largest order and daily turnover per customer; an empty field means the default.
@@ -780,7 +778,11 @@ func (l *TradeLimits) CheckSolana(ctx context.Context, appID int, tier int16, o 
 	if err != nil {
 		return err
 	}
-	if limit := leverageCap(0, market, rule, tierCap); limit.IsPositive() && o.Leverage.GreaterThan(limit) {
+	policy, err := l.policies.For(ctx, appID)
+	if err != nil {
+		return err
+	}
+	if limit := leverageCap(0, market, rule, tierCap, policy, o.Market); limit.IsPositive() && o.Leverage.GreaterThan(limit) {
 		return fmt.Errorf("%w: %sx leverage on %s is above the %sx cap", ErrTradeRefused, o.Leverage, o.Market, limit)
 	}
 	return nil
