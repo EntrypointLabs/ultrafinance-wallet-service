@@ -139,6 +139,32 @@ func (s *Statements) TradingActivity(ctx context.Context, appID int, from, to ti
 	return summarise(from, to, append(fills, swaps...)), nil
 }
 
+// CustomerVolumes returns the USDC each given customer traded from from up to to; a customer with a fill settled before fills recorded what they traded gets nil.
+func (s *Statements) CustomerVolumes(ctx context.Context, appID int, customerIDs []uuid.UUID, from, to time.Time) (map[uuid.UUID]*model.Amount, error) {
+	fills, err := s.fills(ctx, appID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	swaps, err := s.swaps(ctx, appID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	byCustomer := make(map[uuid.UUID]*tally, len(customerIDs))
+	for _, id := range customerIDs {
+		byCustomer[id] = newTally()
+	}
+	for _, tr := range append(fills, swaps...) {
+		if t, ok := byCustomer[tr.customer]; ok {
+			t.add(tr)
+		}
+	}
+	out := make(map[uuid.UUID]*model.Amount, len(byCustomer))
+	for id, t := range byCustomer {
+		out[id] = t.figures().Volume
+	}
+	return out, nil
+}
+
 // fills reads the ledger posts of the business's venue fills in the window and folds them into one trade per fill.
 func (s *Statements) fills(ctx context.Context, appID int, from, to time.Time) ([]trade, error) {
 	var rows []fillEntry

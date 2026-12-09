@@ -43,6 +43,25 @@ func TestLedgerErrorsMapToStatuses(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, m.Map(ledger.ErrRefused).Status)
 }
 
+// TestCustomerIDs checks the repeated customer_id query reads into ids and refuses none, a bad id or too many.
+func TestCustomerIDs(t *testing.T) {
+	read := func(query string) ([]uuid.UUID, error) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/?"+query, nil)
+		return CustomerIDs(c)
+	}
+	a, b := uuid.New(), uuid.New()
+	ids, err := read("customer_id=" + a.String() + "&customer_id=" + b.String())
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{a, b}, ids)
+	_, err = read("")
+	require.Error(t, err)
+	_, err = read("customer_id=nope")
+	require.Error(t, err)
+	_, err = read(strings.Repeat("customer_id="+a.String()+"&", MaxLimit+1))
+	require.Error(t, err)
+}
+
 // TestGuardRunsFirst checks that a refusing guard stops the request before the module's handler.
 func TestGuardRunsFirst(t *testing.T) {
 	gin.SetMode(gin.TestMode)

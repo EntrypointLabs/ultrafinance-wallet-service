@@ -265,6 +265,10 @@ func TestAllocationCompletes(t *testing.T) {
 	b := e.balance(t)
 	require.Equal(t, "5000000", b.Allocated.String())
 	require.Equal(t, "4000000", b.Venue.String())
+	stranger := uuid.New()
+	many, err := e.svc.CustomerBalances(ctx, e.app.AppID, []uuid.UUID{stranger, e.customer.ID})
+	require.NoError(t, err)
+	require.Equal(t, []allocation.Balance{{CustomerID: stranger, Allocated: model.NewAmount(0), Venue: model.NewAmount(0)}, b}, many)
 	require.Equal(t, 1, e.count(t, "outbox", "topic = ?", allocation.TopicAllocationCompleted))
 	require.Equal(t, 1, e.count(t, "provider_call", "status = 'succeeded'"))
 
@@ -541,13 +545,13 @@ func TestRoutes(t *testing.T) {
 		return movement.Caller{AppID: e.app.AppID, Actor: audit.Actor{Type: audit.ActorAPIKey, ID: "k"}}, nil
 	}
 	key := kitkey.Row{AppID: e.app.AppID, Kind: kitkey.KindSecret, KeyID: "uf_sk_live_abcdefghijklmnop", Scopes: []string{kitkey.ScopeAllocationsWrite, kitkey.ScopeTreasuryRead}}
-	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key}))})
+	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key})), Internal: r.Group("/internal/v1")})
 	public := gin.New()
-	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: public.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: kitkey.Row{Kind: kitkey.KindPublishable, Scopes: kitkey.Scopes}}))})
+	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: public.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: kitkey.Row{Kind: kitkey.KindPublishable, Scopes: kitkey.Scopes}})), Internal: public.Group("/internal/v1")})
 	testKey := key
 	testKey.KeyID = "uf_sk_test_abcdefghijklmnop"
 	tester := gin.New()
-	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: tester.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: testKey}))})
+	allocation.Module(e.svc, caller, nil)(deps, httpapi.Routes{API: tester.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: testKey})), Internal: tester.Group("/internal/v1")})
 	path := "/v1/customers/" + e.customer.ID.String()
 	send := func(method, url, key, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, url, strings.NewReader(body))
@@ -598,7 +602,7 @@ func TestNoTillAnswers503ThenReplays(t *testing.T) {
 		return movement.Caller{AppID: e.app.AppID, Actor: audit.Actor{Type: audit.ActorAPIKey, ID: "k"}}, nil
 	}
 	key := kitkey.Row{AppID: e.app.AppID, Kind: kitkey.KindSecret, KeyID: "uf_sk_live_abcdefghijklmnop", Scopes: []string{kitkey.ScopeAllocationsWrite}}
-	allocation.Module(e.svc, caller, middleware.Idempotency(time.Hour))(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key}))})
+	allocation.Module(e.svc, caller, middleware.Idempotency(time.Hour))(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key})), Internal: r.Group("/internal/v1")})
 	send := func(action string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/customers/"+e.customer.ID.String()+action, strings.NewReader(`{"amount":"2000000"}`))
 		req.Header.Set("Content-Type", "application/json")

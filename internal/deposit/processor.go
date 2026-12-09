@@ -213,3 +213,20 @@ func event(t model.OnchainTransfer, asset *model.Asset) Event {
 	}
 	return e
 }
+
+// SampleEvents returns a realistic payload for each webhook this package sends, built the way the real ones are, for console test sends.
+func SampleEvents() map[string]any {
+	unit := usdc
+	usdcOnBase := "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+	credited := model.OnchainTransfer{
+		ID: uuid.New(), ChainID: "base", TxHash: "0x9f2c4e1ab0d37f5e8c6b2a1d4e7f90c3b5a8d2e1f4c7b0a3d6e9f2c5b8a1d4e7",
+		FromAddress: "0x4b0897b0513fdc7c541b6d9d7e929c4e5364d2db", ToAddress: "0x52908400098527886e0f7030069857d2e4169ee7",
+		TokenAddress: &usdcOnBase, Amount: model.MustAmount("250000000"),
+	}
+	other := credited
+	other.ID, other.TokenAddress, other.Amount = uuid.New(), nil, model.MustAmount("10000000000000000")
+	return map[string]any{
+		TopicCredited:     event(credited, &model.Asset{Unit: unit}),
+		TopicUnattributed: event(other, nil),
+	}
+}

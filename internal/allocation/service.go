@@ -276,28 +276,55 @@ func (s *Service) CustomerBalance(ctx context.Context, appID int, customerID uui
 	if !exists {
 		return Balance{}, store.ErrNotFound
 	}
-	out := Balance{CustomerID: customerID}
-	out.Allocated, err = sumBalances(ctx, s.db, s.db.NewSelect().Model((*model.LedgerAccount)(nil)).Column("id").
-		Where("app_id = ?", appID).Where("customer_id = ?", customerID).Where("kind = ?", ledger.AccountCustomerBalance))
-	if err != nil {
-		return Balance{}, err
-	}
-	out.Venue, err = sumBalances(ctx, s.db, s.db.NewSelect().Model((*model.LedgerAccount)(nil)).Column("ledger_account.id").
-		Join("join venue_account as va on va.app_id = ledger_account.app_id and va.id = ledger_account.venue_account_id").
-		Where("ledger_account.app_id = ?", appID).Where("va.customer_id = ?", customerID).
-		Where("ledger_account.kind = ?", ledger.AccountVenueHolding))
-	return out, err
+	out, err := s.CustomerBalances(ctx, appID, []uuid.UUID{customerID})
+	return out[0], err
 }
 
-// sumBalances adds up the balances of the accounts a subquery selects; accounts never posted to count as zero.
-func sumBalances(ctx context.Context, db bun.IDB, accounts *bun.SelectQuery) (model.Amount, error) {
-	var total model.Amount
-	err := db.NewSelect().Model((*model.AccountBalance)(nil)).ColumnExpr("coalesce(sum(balance), 0)").
-		Where("ledger_account_id in (?)", accounts).Scan(ctx, &total)
+// customerSum is one customer's total over some of their ledger accounts.
+type customerSum struct {
+	CustomerID uuid.UUID    `bun:"customer_id"`
+	Total      model.Amount `bun:"total"`
+}
+
+// CustomerBalances returns, in the order given, what the business has allocated to each customer and what sits in their venue accounts; unknown customers get zeros.
+func (s *Service) CustomerBalances(ctx context.Context, appID int, customerIDs []uuid.UUID) ([]Balance, error) {
+	var allocated, venue []customerSum
+	err := s.db.NewRaw(`
+		SELECT a.customer_id, sum(b.balance) AS total
+		FROM ledger_account AS a
+		JOIN account_balance AS b ON b.ledger_account_id = a.id
+		WHERE a.app_id = ? AND a.kind = ? AND a.customer_id IN (?)
+		GROUP BY a.customer_id`,
+		appID, ledger.AccountCustomerBalance, bun.In(customerIDs)).Scan(ctx, &allocated)
 	if err != nil {
-		return model.Amount{}, fmt.Errorf("allocation: sum balances: %w", err)
+		return nil, fmt.Errorf("allocation: sum allocated balances: %w", err)
 	}
-	return total, nil
+	err = s.db.NewRaw(`
+		SELECT va.customer_id, sum(b.balance) AS total
+		FROM ledger_account AS a
+		JOIN venue_account AS va ON va.app_id = a.app_id AND va.id = a.venue_account_id
+		JOIN account_balance AS b ON b.ledger_account_id = a.id
+		WHERE a.app_id = ? AND a.kind = ? AND va.customer_id IN (?)
+		GROUP BY va.customer_id`,
+		appID, ledger.AccountVenueHolding, bun.In(customerIDs)).Scan(ctx, &venue)
+	if err != nil {
+		return nil, fmt.Errorf("allocation: sum venue balances: %w", err)
+	}
+	out := make([]Balance, len(customerIDs))
+	for i, id := range customerIDs {
+		out[i] = Balance{CustomerID: id, Allocated: sumFor(allocated, id), Venue: sumFor(venue, id)}
+	}
+	return out, nil
+}
+
+// sumFor returns the total of one customer among sums, zero when they have none.
+func sumFor(sums []customerSum, id uuid.UUID) model.Amount {
+	for _, s := range sums {
+		if s.CustomerID == id {
+			return s.Total
+		}
+	}
+	return model.NewAmount(0)
 }
 
 // write inserts the movement and its audit event and runs post last, all in one transaction; a retry finds the first movement.

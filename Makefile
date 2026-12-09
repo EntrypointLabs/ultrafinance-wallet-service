@@ -3,7 +3,7 @@
 GOPATH_FIRST := $(shell go env GOPATH | awk -F':' '{print $$1}')
 GOBIN := $(GOPATH_FIRST)/bin
 FILES = $(shell find . -type f -name '*.go')
-SWAG_DIRS = ./cmd/wallet,./internal/httpapi,./internal/allocation,./internal/builderfee,./internal/deposit,./internal/fiat,./internal/movement,./internal/payout,./internal/platformsetup,./internal/provisioning,./internal/referral,./internal/reserve,./internal/settlement,./internal/signing,./internal/staffledger
+SWAG_DIRS = ./cmd/wallet,./internal/httpapi,./internal/allocation,./internal/builderfee,./internal/deposit,./internal/eventsample,./internal/fiat,./internal/movement,./internal/payout,./internal/platformsetup,./internal/provisioning,./internal/referral,./internal/reserve,./internal/settlement,./internal/signing,./internal/staffledger
 
 init:
 	@go install github.com/swaggo/swag/cmd/swag@v1.16.6

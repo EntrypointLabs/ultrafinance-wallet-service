@@ -1,14 +1,13 @@
 // Serves /v1/treasury/deposit-addresses (GET lists, POST makes missing ones behind an Idempotency-Key and an audit
-// event; app and actor come from the CallerOf function passed in) and two read-only internal lookups:
-// /internal/v1/apps/:app_id/accounts/:address, which tells routing or vendoring whose customer wallet an address is,
-// and /internal/v1/apps/:app_id/customer-wallets, which lists the wallets of up to a page of customers for vendoring.
+// event; app and actor come from the CallerOf function passed in), the same two for the vendoring console under
+// /internal/v1/apps/:app_id/deposit-addresses, and two read-only internal lookups: accounts/:address, which tells
+// routing or vendoring whose customer wallet an address is, and customer-wallets, which lists up to a page of customers' wallets.
 
 package provisioning
 
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	kitkey "github.com/EntrypointLabs/ultrafinance-kit/apikey"
@@ -83,6 +82,12 @@ func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.M
 			writes = append(writes, idempotent)
 		}
 		r.API.POST("/treasury/deposit-addresses", append(writes, h.createDepositAddresses)...)
+		serviceWrites := gin.HandlersChain{httpapi.RequireServiceScope(d, httpapi.ScopeInternalWrite), httpapi.RequireVendoringApp(d)}
+		if idempotent != nil {
+			serviceWrites = append(serviceWrites, idempotent)
+		}
+		r.Internal.GET("/apps/:app_id/deposit-addresses", httpapi.RequireVendoringApp(d), h.serviceDepositAddresses)
+		r.Internal.POST("/apps/:app_id/deposit-addresses", append(serviceWrites, h.serviceCreateDepositAddresses)...)
 		r.Internal.GET("/apps/:app_id/accounts/:address", httpapi.RequireAccountLookup(d), h.accountOwner)
 		r.Internal.GET("/apps/:app_id/customer-wallets", httpapi.RequireVendoringApp(d), h.customerWallets)
 	}
@@ -137,6 +142,38 @@ func (h handler) createDepositAddresses(c *gin.Context) {
 	c.JSON(http.StatusOK, depositList(rows))
 }
 
+// serviceDepositAddresses handles GET /internal/v1/apps/{app_id}/deposit-addresses.
+// @Summary List a business's deposit addresses (service)
+// @Description For the vendoring console. Same response as GET /v1/treasury/deposit-addresses. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Success 200 {object} provisioning.DepositAddressList
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/deposit-addresses [get]
+func (h handler) serviceDepositAddresses(c *gin.Context) {
+	h.depositAddresses(c)
+}
+
+// serviceCreateDepositAddresses handles POST /internal/v1/apps/{app_id}/deposit-addresses.
+// @Summary Create a business's deposit addresses (service)
+// @Description For the vendoring console. Same as POST /v1/treasury/deposit-addresses: makes the missing USDC deposit addresses and returns them all, and is safe to repeat. Answers 503 not_configured while the platform wallets are not set up. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param Idempotency-Key header string true "Retry key"
+// @Success 200 {object} provisioning.DepositAddressList
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:write"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Failure 503 {object} httperror.Response "The platform wallets are not set up yet (code not_configured)"
+// @Router /internal/v1/apps/{app_id}/deposit-addresses [post]
+func (h handler) serviceCreateDepositAddresses(c *gin.Context) {
+	h.createDepositAddresses(c)
+}
+
 // accountOwner answers which of the business's customers holds a wallet at an address, without writing anything.
 // @Summary Find the customer behind a wallet address
 // @Description Lets the routing service (or vendoring) check that an address is a wallet of one of this business's customers, on any chain. EVM addresses match ignoring case; Solana addresses match exactly. Archived wallets still count. An unknown business, another business's wallet and an address that is not a wallet all answer 404 account_not_found. Read-only; rate limited per calling service.
@@ -189,19 +226,10 @@ func (h handler) customerWallets(c *gin.Context) {
 		h.deps.Fail(c, httperror.Forbidden("this service may not do this"))
 		return
 	}
-	raw := c.QueryArray("customer_id")
-	if len(raw) == 0 || len(raw) > httpapi.MaxLimit {
-		h.deps.Fail(c, httperror.BadRequest("customer_id must be given 1 to "+strconv.Itoa(httpapi.MaxLimit)+" times"))
+	ids, err := httpapi.CustomerIDs(c)
+	if err != nil {
+		h.deps.Fail(c, err)
 		return
-	}
-	ids := make([]uuid.UUID, len(raw))
-	for i, s := range raw {
-		id, err := uuid.Parse(s)
-		if err != nil {
-			h.deps.Fail(c, httperror.BadRequest("customer_id must be a customer id"))
-			return
-		}
-		ids[i] = id
 	}
 	rows, err := h.svc.CustomerWallets(c.Request.Context(), caller.AppID, ids)
 	if err != nil {

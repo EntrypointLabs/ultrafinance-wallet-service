@@ -1,22 +1,28 @@
-// HTTP routes under /v1/customers/:id: allocations, deallocations and the customer's balance. Writes require an
-// Idempotency-Key header; the key is folded into every key the write produces, and the route can also sit
-// behind the kit idempotency middleware, which replays the stored answer.
+// HTTP routes under /v1/customers/:id: allocations, deallocations and the customer's balance, plus the vendoring
+// console's read of a page of customers' balances and 30-day volume. Writes require an Idempotency-Key header; the key
+// is folded into every key the write produces, and the route can also sit behind the kit idempotency middleware.
 
 package allocation
 
 import (
 	"context"
 	"net/http"
+	"time"
 
 	kitkey "github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/movement"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/staffledger"
 )
+
+// volumeWindow is how far back a customer's trading volume is counted.
+const volumeWindow = 30 * 24 * time.Hour
 
 // AmountBody is the request body of an allocation or deallocation; venue defaults to hyperliquid.
 type AmountBody struct {
@@ -26,15 +32,24 @@ type AmountBody struct {
 
 // handler serves the allocation routes.
 type handler struct {
-	deps   httpapi.Deps
-	svc    *Service
-	caller movement.CallerFunc
+	deps       httpapi.Deps
+	svc        *Service
+	caller     movement.CallerFunc
+	statements *staffledger.Statements
+}
+
+// CustomerFigures is one customer's money as the console shows it: allocated, in their venue accounts, and USDC traded in the last 30 days, null when a fill did not record it.
+type CustomerFigures struct {
+	CustomerID uuid.UUID     `json:"customer_id"`
+	Allocated  model.Amount  `json:"allocated"`
+	Venue      model.Amount  `json:"venue"`
+	Volume30d  *model.Amount `json:"volume_30d" swaggertype:"string"`
 }
 
 // Module registers the allocation routes; idempotent, if set, runs before each write.
 func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc) httpapi.Module {
 	return func(d httpapi.Deps, r httpapi.Routes) {
-		h := handler{deps: d, svc: svc, caller: caller}
+		h := handler{deps: d, svc: svc, caller: caller, statements: staffledger.NewStatements(d.DB.DB)}
 		writes := apikey.RequireWrite(kitkey.ScopeAllocationsWrite)
 		if idempotent != nil {
 			writes = append(writes, idempotent)
@@ -42,6 +57,7 @@ func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc
 		r.API.POST("/customers/:id/allocations", append(writes, h.allocate)...)
 		r.API.POST("/customers/:id/deallocations", append(writes, h.deallocate)...)
 		r.API.GET("/customers/:id/balance", apikey.RequireScope(kitkey.ScopeTreasuryRead), h.balance)
+		r.Internal.GET("/apps/:app_id/customer-figures", httpapi.RequireVendoringApp(d), h.customerFigures)
 	}
 }
 
@@ -142,4 +158,47 @@ func (h handler) balance(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, b)
+}
+
+// customerFigures returns the balances and 30-day volume of the customers named in the query.
+// @Summary Customers' balances and volume (service)
+// @Description For the vendoring console's customer list. For each named customer of this business, in the order given: allocated (what the business allocated), venue (what sits in their venue accounts) and volume_30d (USDC traded in the last 30 days from the recorded fills and swaps, null when a fill settled before fills recorded what they traded). Amounts are USDC base units; an unknown customer gets zeros. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param customer_id query []string true "Customer ids, 1 to 200, repeated" collectionFormat(multi)
+// @Success 200 {object} httpapi.List[CustomerFigures]
+// @Failure 400 {object} httperror.Response "No customer id, more than 200, or one that is not an id"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/customer-figures [get]
+func (h handler) customerFigures(c *gin.Context) {
+	who, err := h.caller(c)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	ids, err := httpapi.CustomerIDs(c)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	ctx := c.Request.Context()
+	balances, err := h.svc.CustomerBalances(ctx, who.AppID, ids)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	now := time.Now().UTC()
+	volumes, err := h.statements.CustomerVolumes(ctx, who.AppID, ids, now.Add(-volumeWindow), now)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	out := httpapi.List[CustomerFigures]{Items: make([]CustomerFigures, 0, len(balances))}
+	for _, b := range balances {
+		out.Items = append(out.Items, CustomerFigures{CustomerID: b.CustomerID, Allocated: b.Allocated, Venue: b.Venue, Volume30d: volumes[b.CustomerID]})
+	}
+	c.JSON(http.StatusOK, out)
 }

@@ -653,4 +653,60 @@ func TestTradingActivityPerpsVolume(t *testing.T) {
 	require.Equal(t, "1000", perps.VenueFees.String())
 	require.Len(t, got.Venues, 1)
 	require.Equal(t, "hyperliquid", got.Venues[0].Venue)
+
+	stranger := uuid.New()
+	volumes, err := statements.CustomerVolumes(ctx, app.AppID, []uuid.UUID{customer.ID, stranger}, now.Add(-time.Hour), now.Add(time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, "2000000", volumes[customer.ID].String())
+	require.Equal(t, "0", volumes[stranger].String())
+}
+
+// TestTreasuryActivity checks deposits and allocations show what they changed, newest first, and the type, window and page narrow the list.
+func TestTreasuryActivity(t *testing.T) {
+	ctx := context.Background()
+	d := testdb.New(t)
+	assets := testdb.Seed(t, d.Admin)
+	app := testdb.App(t, d.Admin)
+	other := testdb.App(t, d.Admin)
+	customer := testdb.Customer(t, d.Admin, app)
+	treasury := testdb.FundTreasury(t, d, app, assets.USDCBase, model.NewAmount(3_000_000))
+	testdb.FundTreasury(t, d, other, assets.USDCBase, model.NewAmount(9_000_000))
+	balance, err := ledger.EnsureAccount(ctx, d.App, ledger.AccountKey{Kind: ledger.AccountCustomerBalance, Unit: "USDC", AppID: &app.AppID, CustomerID: &customer.ID})
+	require.NoError(t, err)
+	_, err = ledger.Post(ctx, d.App, ledger.PostRequest{
+		Kind: ledger.KindAllocate, AppID: &app.AppID, CustomerID: &customer.ID, IdempotencyKey: "allocate:activity",
+		Entries: []ledger.Entry{
+			{AccountID: treasury.ID, Direction: ledger.Debit, Amount: model.NewAmount(1_000_000)},
+			{AccountID: balance.ID, Direction: ledger.Credit, Amount: model.NewAmount(1_000_000)},
+		},
+	})
+	require.NoError(t, err)
+	statements := staffledger.NewStatements(d.App)
+	page := store.Page{Limit: 10}
+
+	all, err := statements.TreasuryActivity(ctx, app.AppID, staffledger.ActivityFilter{}, page)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	require.Equal(t, staffledger.ActivityAllocation, all[0].Type)
+	require.Equal(t, "-1000000", all[0].Treasury.String())
+	require.Equal(t, customer.ID, *all[0].CustomerID)
+	require.Equal(t, staffledger.ActivityDeposit, all[1].Type)
+	require.Equal(t, "3000000", all[1].Treasury.String())
+	require.Equal(t, "0", all[1].FeeRevenue.String())
+	require.Equal(t, "USDC", all[1].Unit)
+
+	deposits, err := statements.TreasuryActivity(ctx, app.AppID, staffledger.ActivityFilter{Type: staffledger.ActivityDeposit}, page)
+	require.NoError(t, err)
+	require.Len(t, deposits, 1)
+	payouts, err := statements.TreasuryActivity(ctx, app.AppID, staffledger.ActivityFilter{Type: staffledger.ActivityPayout}, page)
+	require.NoError(t, err)
+	require.Empty(t, payouts)
+	later := time.Now().Add(time.Hour)
+	none, err := statements.TreasuryActivity(ctx, app.AppID, staffledger.ActivityFilter{Window: httpapi.Window{From: &later}}, page)
+	require.NoError(t, err)
+	require.Empty(t, none)
+	older, err := statements.TreasuryActivity(ctx, app.AppID, staffledger.ActivityFilter{}, store.Page{Limit: 10, After: all[0].ID})
+	require.NoError(t, err)
+	require.Len(t, older, 1)
+	require.Equal(t, all[1].ID, older[0].ID)
 }

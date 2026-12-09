@@ -36,6 +36,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/chainreader"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/config"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/deposit"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/eventsample"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/fees"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/fiat"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/float"
@@ -398,7 +399,8 @@ func (a *app) modules() []httpapi.Module {
 	limits := a.tradeLimits()
 	return []httpapi.Module{
 		provisioning.Module(a.provision, provisioningCaller, idem),
-		deposit.Register,
+		deposit.Module(appID),
+		eventsample.Module,
 		allocation.Module(a.allocation, movementCaller, idem),
 		referral.Module(referral.NewService(a.db.app.DB), movementCaller, idem),
 		builderfee.Module(builderfee.NewSweeper(a.db.app.DB, a.mover)),

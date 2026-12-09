@@ -1,15 +1,18 @@
 // Ledger statements for a business, read on the app's own connection and always filtered by its app id:
 // treasury balances per unit, ledger transactions newest first with only the entries on the business's own
-// accounts, and one of its accounts' entries newest first, paged by entry seq.
+// accounts, its treasury activity newest first with what each transaction changed, and one of its accounts'
+// entries newest first, paged by entry seq.
 
 package staffledger
 
 import (
 	"context"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
@@ -111,6 +114,124 @@ func (s *Statements) Transactions(ctx context.Context, appID int, page store.Pag
 		})
 	}
 	return out, nil
+}
+
+// These are the kinds of treasury activity the console filters by.
+const (
+	ActivityDeposit      = "deposit"
+	ActivityAllocation   = "allocation"
+	ActivityDeallocation = "deallocation"
+	ActivityPayout       = "payout"
+	ActivityFee          = "fee"
+	ActivityOther        = "other"
+)
+
+// activityKinds lists the ledger transaction kinds that change a business's money, by the kind of activity they count as.
+var activityKinds = map[string][]string{
+	ActivityDeposit:      {ledger.KindBusinessDeposit, ledger.KindFiatDeposit, ledger.KindFiatReturn, ledger.KindUnattributedClaim},
+	ActivityAllocation:   {ledger.KindAllocate},
+	ActivityDeallocation: {ledger.KindDeallocate},
+	ActivityPayout:       {ledger.KindPayoutHold, ledger.KindPayoutRelease, ledger.KindPayoutComplete},
+	ActivityFee:          {ledger.KindBusinessFee, ledger.KindFeeHold, ledger.KindFeeRelease, ledger.KindFeeCharge, ledger.KindGasCharge},
+	ActivityOther:        {ledger.KindReferralReward, ledger.KindReversal},
+}
+
+// ActivityFilter narrows treasury activity to one kind of activity and a time window; empty fields do not narrow it.
+type ActivityFilter struct {
+	Type string
+	httpapi.Window
+}
+
+// activityTypeOf returns the kind of activity a ledger transaction kind counts as.
+func activityTypeOf(kind string) string {
+	for activity, kinds := range activityKinds {
+		if slices.Contains(kinds, kind) {
+			return activity
+		}
+	}
+	return ActivityOther
+}
+
+// activityEntry is one entry of a treasury activity transaction on one of the business's own money accounts.
+type activityEntry struct {
+	TransactionID uuid.UUID    `bun:"transaction_id"`
+	AccountKind   string       `bun:"account_kind"`
+	Unit          string       `bun:"unit"`
+	Direction     string       `bun:"direction"`
+	Amount        model.Amount `bun:"amount"`
+}
+
+// TreasuryActivity returns one page of the transactions that changed the business's money, newest first, fetching one extra row for the cursor.
+func (s *Statements) TreasuryActivity(ctx context.Context, appID int, f ActivityFilter, page store.Page) ([]treasuryActivityView, error) {
+	kinds := activityKinds[f.Type]
+	if f.Type == "" {
+		for _, k := range activityKinds {
+			kinds = append(kinds, k...)
+		}
+	}
+	var txs []model.LedgerTransaction
+	q := s.db.NewSelect().Model(&txs).
+		Where("app_id = ?", appID).
+		Where("kind IN (?)", bun.In(kinds)).
+		OrderExpr("id DESC").
+		Limit(int64(page.Limit + 1))
+	q = f.Narrow(q, "effective_at")
+	if page.After != uuid.Nil {
+		q = q.Where("id < ?", page.After)
+	}
+	if err := q.Scan(ctx); err != nil {
+		return nil, err
+	}
+	out := make([]treasuryActivityView, 0, len(txs))
+	if len(txs) == 0 {
+		return out, nil
+	}
+	ids := make([]uuid.UUID, 0, len(txs))
+	for _, t := range txs {
+		ids = append(ids, t.ID)
+	}
+	var entries []activityEntry
+	err := s.db.NewRaw(`
+		SELECT e.ledger_transaction_id AS transaction_id, a.kind AS account_kind, e.unit, e.direction, e.amount
+		FROM ledger_entry AS e
+		JOIN ledger_account AS a ON a.id = e.ledger_account_id
+		WHERE e.ledger_transaction_id IN (?)
+		  AND a.app_id = ?
+		  AND a.kind IN (?)`,
+		bun.In(ids), appID, bun.In([]string{ledger.AccountBusinessTreasury, ledger.AccountBusinessFeeRevenue, ledger.AccountBusinessPayoutHeld})).Scan(ctx, &entries)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range txs {
+		v := treasuryActivityView{
+			ID: t.ID, Type: activityTypeOf(t.Kind), Kind: t.Kind, CustomerID: t.CustomerID, MovementID: t.MovementID, PayoutID: t.PayoutID,
+			Treasury: model.NewAmount(0), FeeRevenue: model.NewAmount(0), HeldForPayouts: model.NewAmount(0), EffectiveAt: t.EffectiveAt,
+		}
+		for _, e := range entries {
+			if e.TransactionID == t.ID {
+				addEntry(&v, e)
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// addEntry adds what one entry did to the balance of its account to an activity row, growing it on the account's normal side.
+func addEntry(v *treasuryActivityView, e activityEntry) {
+	change := e.Amount
+	if e.Direction != ledger.NormalSide(e.AccountKind) {
+		change = change.Neg()
+	}
+	v.Unit = e.Unit
+	switch e.AccountKind {
+	case ledger.AccountBusinessTreasury:
+		v.Treasury = v.Treasury.Add(change)
+	case ledger.AccountBusinessFeeRevenue:
+		v.FeeRevenue = v.FeeRevenue.Add(change)
+	default:
+		v.HeldForPayouts = v.HeldForPayouts.Add(change)
+	}
 }
 
 // Entries returns up to limit+1 entries of one of the business's accounts with seq below beforeSeq (0 for the newest), newest first.

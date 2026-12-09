@@ -1,6 +1,7 @@
 // The routes of this package: GET /v1/treasury/unattributed lists, for the API key's own app, the transfers that
-// reached one of its addresses but were not credited; GET /admin/v1/unattributed lists them for staff across every
-// business, with how each was settled and how its returns went. Both are newest first with keyset paging.
+// reached one of its addresses but were not credited, and the vendoring console reads the same list under
+// /internal/v1/apps/:app_id/unattributed; GET /admin/v1/unattributed lists them for staff across every business,
+// with how each was settled and how its returns went. All are newest first with keyset paging.
 
 package deposit
 
@@ -55,10 +56,34 @@ type StaffUnattributedView struct {
 // staffAttributions are the attributions the staff list shows: still waiting, credited by staff, or sent back.
 var staffAttributions = []string{"unattributed", "claimed", "returned"}
 
-// Register adds this package's routes to the service.
-func Register(d httpapi.Deps, r httpapi.Routes) {
-	r.API.GET("/treasury/unattributed", apikey.RequireScope(kitkey.ScopeTreasuryRead), listHandler(d))
-	r.Admin.GET("/unattributed", httpapi.RequireStaff(d), staffListHandler(d))
+// AppOf reads the business an API key or internal service request acts for.
+type AppOf func(c *gin.Context) (int, error)
+
+// Module returns this package's routes, reading the calling business with appOf.
+func Module(appOf AppOf) httpapi.Module {
+	return func(d httpapi.Deps, r httpapi.Routes) {
+		list := listHandler(d, appOf)
+		r.API.GET("/treasury/unattributed", apikey.RequireScope(kitkey.ScopeTreasuryRead), list)
+		r.Internal.GET("/apps/:app_id/unattributed", httpapi.RequireVendoringApp(d), serviceList(list))
+		r.Admin.GET("/unattributed", httpapi.RequireStaff(d), staffListHandler(d))
+	}
+}
+
+// serviceList returns the handler of GET /internal/v1/apps/{app_id}/unattributed, which answers like list.
+// @Summary List a business's unattributed transfers (service)
+// @Description For the vendoring console. Same paging and response as GET /v1/treasury/unattributed. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[UnattributedView]
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/unattributed [get]
+func serviceList(list gin.HandlerFunc) gin.HandlerFunc {
+	return list
 }
 
 // listHandler returns the handler that lists the caller's unattributed transfers.
@@ -74,11 +99,11 @@ func Register(d httpapi.Deps, r httpapi.Routes) {
 // @Failure 403 {object} httperror.Response "Key lacks treasury:read"
 // @Failure 429 {object} httperror.Response "Rate limit exceeded"
 // @Router /v1/treasury/unattributed [get]
-func listHandler(d httpapi.Deps) gin.HandlerFunc {
+func listHandler(d httpapi.Deps, appOf AppOf) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		caller, ok := apikey.Caller(c.Request.Context())
-		if !ok {
-			d.Fail(c, httperror.Unauthorized("unauthorized"))
+		appID, err := appOf(c)
+		if err != nil {
+			d.Fail(c, err)
 			return
 		}
 		page, err := httpapi.PageOf(c)
@@ -86,7 +111,7 @@ func listHandler(d httpapi.Deps) gin.HandlerFunc {
 			d.Fail(c, err)
 			return
 		}
-		f := unattributedFilter{AppID: &caller.App.AppID, Attributions: []string{"unattributed"}}
+		f := unattributedFilter{AppID: &appID, Attributions: []string{"unattributed"}}
 		rows, err := listUnattributed(c.Request.Context(), d.DB.DB, f, page)
 		if err != nil {
 			d.Fail(c, err)

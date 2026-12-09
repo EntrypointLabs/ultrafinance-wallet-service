@@ -604,6 +604,55 @@ func (h handler) serviceTreasury(c *gin.Context) {
 	h.treasury(c)
 }
 
+// serviceTreasuryActivity shows another backend service one page of the transactions that changed a business's money.
+// @Summary Treasury activity of a business (service)
+// @Description For the vendoring console. The ledger transactions that changed the business's treasury, fee revenue or held-for-payout balances, newest first: deposits, allocations, deallocations, payouts, fees and other changes such as referral rewards and reversals. Each row says how much it added to each balance, negative when it took from it, in base units of unit. type narrows to one kind of activity; from and to narrow to a window on when it took effect. Read-only. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param type query string false "Only this kind of activity" Enums(deposit, allocation, deallocation, payout, fee, other)
+// @Param from query string false "Only activity at or after this time, RFC 3339"
+// @Param to query string false "Only activity before this time, RFC 3339"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[treasuryActivityView]
+// @Failure 400 {object} httperror.Response "Invalid type, time or paging value"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/treasury/activity [get]
+func (h handler) serviceTreasuryActivity(c *gin.Context) {
+	appID, err := h.appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	page, err := httpapi.PageOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	f, err := activityFilterOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	rows, err := h.statements.TreasuryActivity(c.Request.Context(), appID, f, page)
+	list := httpapi.NewList(rows, page, func(t treasuryActivityView) uuid.UUID { return t.ID }, func(t treasuryActivityView) treasuryActivityView { return t })
+	h.reply(c, http.StatusOK, list, err)
+}
+
+// activityFilterOf reads the optional type, from and to query values of a treasury activity read.
+func activityFilterOf(c *gin.Context) (ActivityFilter, error) {
+	f := ActivityFilter{Type: c.Query("type")}
+	if _, ok := activityKinds[f.Type]; f.Type != "" && !ok {
+		return f, httperror.BadRequest("type must be deposit, allocation, deallocation, payout, fee or other")
+	}
+	var err error
+	f.Window, err = httpapi.WindowOf(c)
+	return f, err
+}
+
 // serviceNetworks shows another backend service what one business holds per chain.
 // @Summary Holdings per network of a business (service)
 // @Description For the vendoring console. What the business's customer wallets, venue accounts and deposit addresses hold on each chain, per unit, in base units. The treasury itself sits in the shared reserve and is not split by chain. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.

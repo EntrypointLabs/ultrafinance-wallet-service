@@ -280,3 +280,21 @@ func termsOf(ctx context.Context, db bun.IDB, l Link) (terms, error) {
 	}
 	return t, nil
 }
+
+// SampleEvents returns a realistic payload for each reward webhook, built the way the real ones are, for console test sends.
+func SampleEvents() map[string]any {
+	due := Reward{
+		ID: uuid.New(), ReferralID: uuid.New(), RecipientCustomerID: uuid.New(), RecipientRole: RoleReferrer,
+		Trigger: TriggerDeposit, Amount: model.MustAmount("5000000"), Status: StatusPayable,
+	}
+	paid, cancelled, unfunded := due, due, due
+	movementID, reason := uuid.New(), reasonBusiness
+	paid.Status, paid.MovementID = StatusPaid, &movementID
+	cancelled.Status, cancelled.CancelReason = StatusCancelled, &reason
+	return map[string]any{
+		TopicDue:       webhookOf(due),
+		TopicPaid:      webhookOf(paid),
+		TopicCancelled: webhookOf(cancelled),
+		TopicUnfunded:  webhookOf(unfunded),
+	}
+}

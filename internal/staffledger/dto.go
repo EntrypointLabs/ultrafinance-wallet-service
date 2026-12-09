@@ -226,6 +226,21 @@ type transactionView struct {
 	Entries     []entryView `json:"entries"`
 }
 
+// treasuryActivityView is one ledger transaction that changed a business's money, with how much it added to (or, when negative, took from) its treasury, fee revenue and held-for-payout balances, in base units of unit.
+type treasuryActivityView struct {
+	ID             uuid.UUID    `json:"id"`
+	Type           string       `json:"type" enums:"deposit,allocation,deallocation,payout,fee,other"`
+	Kind           string       `json:"kind"`
+	CustomerID     *uuid.UUID   `json:"customer_id,omitempty"`
+	MovementID     *uuid.UUID   `json:"movement_id,omitempty"`
+	PayoutID       *uuid.UUID   `json:"payout_id,omitempty"`
+	Unit           string       `json:"unit"`
+	Treasury       model.Amount `json:"treasury"`
+	FeeRevenue     model.Amount `json:"fee_revenue"`
+	HeldForPayouts model.Amount `json:"held_for_payouts"`
+	EffectiveAt    time.Time    `json:"effective_at"`
+}
+
 // toEntryView turns an entry row into its reply shape.
 func toEntryView(e model.LedgerEntry) entryView {
 	return entryView{

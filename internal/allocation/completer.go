@@ -130,7 +130,7 @@ var systemActor = audit.Actor{Type: audit.ActorSystem, ID: "movement-worker"}
 
 // announce writes the outcome's webhook to the outbox and its audit event.
 func announce(ctx context.Context, tx bun.Tx, m model.Movement, topic string) error {
-	payload := event{MovementID: m.ID, CustomerID: *m.CustomerID, Amount: m.Amount, Status: m.Status, FailureCode: m.FailureCode}
+	payload := eventOf(m)
 	if err := outbox.Enqueue(ctx, tx, *m.AppID, topic, m.ID.String(), payload); err != nil {
 		return err
 	}
@@ -182,4 +182,24 @@ func postActivationFee(ctx context.Context, tx bun.Tx, m model.Movement, va mode
 		},
 	})
 	return err
+}
+
+// eventOf builds the webhook payload of a finished allocation or deallocation.
+func eventOf(m model.Movement) event {
+	return event{MovementID: m.ID, CustomerID: *m.CustomerID, Amount: m.Amount, Status: m.Status, FailureCode: m.FailureCode}
+}
+
+// SampleEvents returns a realistic payload for each webhook this package sends, built the way the real ones are, for console test sends.
+func SampleEvents() map[string]any {
+	customer := uuid.New()
+	done := model.Movement{ID: uuid.New(), CustomerID: &customer, Amount: model.MustAmount("100000000"), Status: movement.StatusCompleted}
+	failed := done
+	code := "venue_refused"
+	failed.ID, failed.Status, failed.FailureCode = uuid.New(), movement.StatusFailed, &code
+	return map[string]any{
+		TopicAllocationCompleted:   eventOf(done),
+		TopicAllocationFailed:      eventOf(failed),
+		TopicDeallocationCompleted: eventOf(done),
+		TopicDeallocationFailed:    eventOf(failed),
+	}
 }

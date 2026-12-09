@@ -177,6 +177,23 @@ func QueryAppID(c *gin.Context) (*int, error) {
 	return &id, nil
 }
 
+// CustomerIDs reads the 1 to MaxLimit customer ids repeated in the customer_id query parameter.
+func CustomerIDs(c *gin.Context) ([]uuid.UUID, error) {
+	raw := c.QueryArray("customer_id")
+	if len(raw) == 0 || len(raw) > MaxLimit {
+		return nil, httperror.BadRequest("customer_id must be given 1 to " + strconv.Itoa(MaxLimit) + " times")
+	}
+	ids := make([]uuid.UUID, len(raw))
+	for i, s := range raw {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return nil, httperror.BadRequest("customer_id must be a customer id")
+		}
+		ids[i] = id
+	}
+	return ids, nil
+}
+
 // NewList builds a list reply from rows fetched with one extra row, using id to name the cursor row.
 func NewList[R, T any](rows []R, page store.Page, id func(R) uuid.UUID, convert func(R) T) List[T] {
 	next := ""
