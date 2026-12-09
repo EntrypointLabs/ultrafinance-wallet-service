@@ -73,7 +73,7 @@ func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc
 // @Param    body body AmountBody true "Amount in base units and the venue, hyperliquid by default"
 // @Success  201 {object} movement.View
 // @Success  200 {object} movement.View "Same key after its stored response expired"
-// @Failure  402 {object} httperror.Response "Treasury too small"
+// @Failure  402 {object} httperror.Response "Treasury too small (code insufficient_funds); nothing is stored for the Idempotency-Key, so the same request succeeds once the treasury is funded"
 // @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write"
 // @Security APIKeyAuth
 // @Failure  503 {object} httperror.Response "The platform wallets for this chain are not set up yet (code not_configured); nothing was stored, so the same request succeeds once they are"
@@ -95,7 +95,7 @@ func (h handler) allocate(c *gin.Context) {
 // @Success  201 {object} movement.View
 // @Success  200 {object} movement.View "Same key after its stored response expired"
 // @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write"
-// @Failure  422 {object} httperror.Response "Not withdrawable or not allocated"
+// @Failure  422 {object} httperror.Response "Not withdrawable or not allocated; nothing is stored for the Idempotency-Key, so the same request is checked again once the money is free"
 // @Security APIKeyAuth
 // @Failure  503 {object} httperror.Response "The platform wallets for this chain are not set up yet (code not_configured); nothing was stored, so the same request succeeds once they are"
 // @Router   /v1/customers/{id}/deallocations [post]

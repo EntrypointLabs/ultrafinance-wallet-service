@@ -201,7 +201,7 @@ func (s *Service) Deallocate(ctx context.Context, r Request) (model.Movement, bo
 		return err
 	})
 	if errors.Is(err, ledger.ErrInsufficientFunds) {
-		return model.Movement{}, false, httperror.Unprocessable("the customer's allocated balance is smaller than the amount").Wrap(err)
+		return model.Movement{}, false, httperror.Unprocessable("the customer's allocated balance is smaller than the amount").AsTransient().Wrap(err)
 	}
 	return m, created, err
 }
@@ -217,7 +217,7 @@ func (s *Service) fundingLeg(ctx context.Context, r Request) (venueLeg, error) {
 		return venueLeg{va: ready.VenueAccount, ta: ta, route: movement.RouteHyperCoreAction}, err
 	}
 	if s.opts.Solana == nil {
-		return venueLeg{}, errors.Join(httperror.Unprocessable("Solana venues are not available yet"), ErrNoSolana)
+		return venueLeg{}, errors.Join(httperror.Unprocessable("Solana venues are not available yet").AsTransient(), ErrNoSolana)
 	}
 	if _, err := s.tillAsset(ctx, s.opts.SolanaChain); err != nil {
 		return venueLeg{}, err
@@ -250,19 +250,19 @@ func (s *Service) checkFree(ctx context.Context, leg venueLeg, amount model.Amou
 			return err
 		}
 		if free.Cmp(amount) < 0 {
-			return httperror.Unprocessable("only " + free.String() + " is withdrawable; the rest is margin for open positions")
+			return httperror.Unprocessable("only " + free.String() + " is withdrawable; the rest is margin for open positions").AsTransient()
 		}
 		return nil
 	}
 	if s.opts.SolanaTokens == nil {
-		return errors.Join(httperror.Unprocessable("Solana venues are not available yet"), ErrNoSolana)
+		return errors.Join(httperror.Unprocessable("Solana venues are not available yet").AsTransient(), ErrNoSolana)
 	}
 	free, err := signing.SolanaUSDCHeld(ctx, s.opts.SolanaTokens, leg.va.AccountAddress, ledger.Value(leg.ta.asset.ContractAddress))
 	if err != nil {
 		return err
 	}
 	if free.Cmp(amount) < 0 {
-		return httperror.Unprocessable("only " + free.String() + " USDC is free in the customer's Solana wallet; tokens and positions are not sold")
+		return httperror.Unprocessable("only " + free.String() + " USDC is free in the customer's Solana wallet; tokens and positions are not sold").AsTransient()
 	}
 	return nil
 }
@@ -395,7 +395,7 @@ func movementVenue(ctx context.Context, db bun.IDB, m model.Movement) (string, e
 	return venue, nil
 }
 
-// short turns an insufficient-funds refusal into a 402 that tells the business its treasury balance.
+// short turns an insufficient-funds refusal into a transient 402 that tells the business its treasury balance; nothing was written, so the same key is checked again once the treasury is funded.
 func (s *Service) short(ctx context.Context, appID int, cause error) error {
 	balance := model.NewAmount(0)
 	var acc model.LedgerAccount
@@ -405,7 +405,7 @@ func (s *Service) short(ctx context.Context, appID int, cause error) error {
 			balance = b
 		}
 	}
-	return httperror.New(402, httpapi.CodeInsufficientFunds, "treasury balance is "+balance.String()+", too small for this allocation and its fees").Wrap(cause)
+	return httperror.New(402, httpapi.CodeInsufficientFunds, "treasury balance is "+balance.String()+", too small for this allocation and its fees").AsTransient().Wrap(cause)
 }
 
 // tillAsset returns the active till on a chain and the USDC asset there, or a 503 not_configured error when the chain has no active till yet.

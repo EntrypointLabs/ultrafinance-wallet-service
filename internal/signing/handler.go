@@ -203,22 +203,22 @@ func plain(err error) string {
 	return strings.ReplaceAll(err.Error(), "signing: ", "")
 }
 
-// tradeError turns a refusal from the trade signer into the HTTP error the caller sees, each with its own stable code and a message that names nothing internal.
+// tradeError turns a refusal from the trade signer into the HTTP error the caller sees, each with its own stable code and a message that names nothing internal; a refusal that rests on the business's settings, the market or the account is marked transient, since nothing was signed.
 func tradeError(err error) error {
 	limit, isLimit := errors.AsType[LimitError](err)
 	switch {
 	case errors.Is(err, hyperliquid.ErrNotTradeAction), errors.Is(err, hyperliquid.ErrBadTradeNonce):
 		return httperror.Unprocessable(err.Error()).Wrap(err)
 	case errors.Is(err, ErrBuilderFee):
-		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderFee, plain(err)).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderFee, plain(err)).AsTransient().Wrap(err)
 	case errors.Is(err, ErrBuilderMissing):
-		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderMissing, plain(ErrBuilderMissing)).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderMissing, plain(ErrBuilderMissing)).AsTransient().Wrap(err)
 	case errors.As(err, new(LeverageAboveCapError)):
-		return httperror.New(http.StatusUnprocessableEntity, CodeLeverageAboveCap, plain(err)).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, CodeLeverageAboveCap, plain(err)).AsTransient().Wrap(err)
 	case isLimit:
-		return httperror.New(http.StatusUnprocessableEntity, limit.Code, plain(err)).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, limit.Code, plain(err)).AsTransient().Wrap(err)
 	case errors.Is(err, ErrTradeRefused):
-		return httperror.New(http.StatusUnprocessableEntity, CodeTradeRefused, plain(err)).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, CodeTradeRefused, plain(err)).AsTransient().Wrap(err)
 	case errors.Is(err, ErrMarketDataUnavailable):
 		return httperror.Unavailable(CodeMarketDataUnavailable, plain(ErrMarketDataUnavailable)).Wrap(err)
 	case errors.Is(err, ErrPredictionVenuesUnavailable):
@@ -230,11 +230,11 @@ func tradeError(err error) error {
 	case errors.Is(err, providercall.ErrKeyReused):
 		return httperror.Conflict("this nonce was already signed for a different action").Wrap(err)
 	case errors.Is(err, ErrSigningPaused):
-		return httperror.New(http.StatusLocked, CodeSigningPaused, "trading is paused for this business").Wrap(err)
+		return httperror.New(http.StatusLocked, CodeSigningPaused, "trading is paused for this business").AsTransient().Wrap(err)
 	case errors.Is(err, ErrCustomerNotActive):
-		return httperror.New(http.StatusLocked, CodeCustomerInactive, "this customer is not active, so nothing is signed for them").Wrap(err)
+		return httperror.New(http.StatusLocked, CodeCustomerInactive, "this customer is not active, so nothing is signed for them").AsTransient().Wrap(err)
 	case errors.Is(err, ErrReconciliationMismatch):
-		return httperror.New(http.StatusLocked, CodeSigningRefused, "signing is on hold for this wallet while its balance is being checked").Wrap(err)
+		return httperror.New(http.StatusLocked, CodeSigningRefused, "signing is on hold for this wallet while its balance is being checked").AsTransient().Wrap(err)
 	case errors.Is(err, ErrNoTradingAccount):
 		return httperror.NotFound("the customer has no live account on this venue").Wrap(err)
 	}

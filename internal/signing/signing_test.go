@@ -1140,6 +1140,12 @@ func TestTradeSigner(t *testing.T) {
 			require.Equal(t, code, coded.Code, cause.Error())
 			require.NotContains(t, coded.Message, "signing: ", cause.Error())
 			require.Equal(t, coded.Status >= http.StatusInternalServerError, coded.Public, cause.Error())
+			require.Equal(t, coded.Status < http.StatusInternalServerError, coded.Transient, cause.Error())
+		}
+		for _, cause := range []error{hyperliquid.ErrNotTradeAction, hyperliquid.ErrBadTradeNonce, providercall.ErrKeyReused, ErrNoTradingAccount} {
+			var final *httperror.Error
+			require.ErrorAs(t, tradeError(cause), &final, cause.Error())
+			require.False(t, final.Transient, cause.Error())
 		}
 		var he *httperror.Error
 		require.ErrorAs(t, tradeError(BuilderFeeMismatchError{Want: BuilderTerms{Address: "0xb", Fee: 5}}), &he)

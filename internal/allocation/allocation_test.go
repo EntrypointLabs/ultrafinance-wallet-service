@@ -626,6 +626,39 @@ func TestNoTillAnswers503ThenReplays(t *testing.T) {
 	testdb.LedgerBalanced(t, e.d)
 }
 
+// TestShortTreasuryIsCheckedAgain checks a 402 for a short treasury is marked transient and kept for no key, so the same key allocates once the treasury is funded and then replays.
+func TestShortTreasuryIsCheckedAgain(t *testing.T) {
+	e := setup(t, 1*usdc)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	deps := httpapi.Deps{DB: e.d.App, Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}
+	caller := func(*gin.Context) (movement.Caller, error) {
+		return movement.Caller{AppID: e.app.AppID, Actor: audit.Actor{Type: audit.ActorAPIKey, ID: "k"}}, nil
+	}
+	key := kitkey.Row{AppID: e.app.AppID, Kind: kitkey.KindSecret, KeyID: "uf_sk_live_abcdefghijklmnop", Scopes: []string{kitkey.ScopeAllocationsWrite}}
+	allocation.Module(e.svc, caller, middleware.Idempotency(time.Hour))(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key}))})
+	send := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/customers/"+e.customer.ID.String()+"/allocations", strings.NewReader(`{"amount":"2000000"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "short")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	short := send()
+	require.Equal(t, http.StatusPaymentRequired, short.Code, short.Body.String())
+	require.Contains(t, short.Body.String(), `"code":"`+httpapi.CodeInsufficientFunds+`"`)
+	require.True(t, httperror.IsTransient(short.Header()))
+	testdb.FundTreasury(t, e.d, e.app, e.assets.USDCBase, model.NewAmount(100*usdc))
+	placed := send()
+	require.Equal(t, http.StatusCreated, placed.Code, placed.Body.String())
+	require.Empty(t, placed.Header().Get(middleware.IdempotencyReplayedHeader))
+	replayed := send()
+	require.Equal(t, "true", replayed.Header().Get(middleware.IdempotencyReplayedHeader))
+	require.Equal(t, placed.Body.String(), replayed.Body.String())
+	testdb.LedgerBalanced(t, e.d)
+}
+
 // TestBusySignerRetries keeps an allocation open while Privy is busy and sends it once Privy answers, but fails it on a refusal.
 func TestBusySignerRetries(t *testing.T) {
 	ctx := context.Background()

@@ -5570,7 +5570,7 @@ const docTemplate = `{
                         }
                     },
                     "402": {
-                        "description": "Treasury too small",
+                        "description": "Treasury too small (code insufficient_funds); nothing is stored for the Idempotency-Key, so the same request succeeds once the treasury is funded",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -5687,7 +5687,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "Not withdrawable or not allocated",
+                        "description": "Not withdrawable or not allocated; nothing is stored for the Idempotency-Key, so the same request is checked again once the money is free",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }

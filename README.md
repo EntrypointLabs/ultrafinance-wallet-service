@@ -34,7 +34,7 @@ Every route, business, admin and internal, carries swag annotations; `SWAG_DIRS`
 
 Base, Solana and HyperCore tills follow the same rules. Each has a float rule per asset: below `low_water` the float worker refills it up to `target`; above the optional `high_water` it sends the surplus back down to `target`, at most `max_per_transfer` at a time (a Base or Solana till straight to its 2-of-3 reserve, the HyperCore till to the Base till, whose own ceiling sends it on). Before every till signature, on all three chains, the signing gate runs with the till's cap lock held and checks `max_per_transfer` and the rolling 24-hour `max_per_day`, counting plain transfers, CCTP burns and HyperCore withdrawals together, as well as signing pauses, wallet status and open reconciliation mismatches.
 
-Until a chain has its active till and that till's Privy allowlist, `POST /v1/customers/{id}/allocations` and `/deallocations` answer `503 not_configured` with a plain message. Nothing is stored for the `Idempotency-Key`, so the same request succeeds once setup is finished.
+Until a chain has its active till and that till's Privy allowlist, `POST /v1/customers/{id}/allocations` and `/deallocations` answer `503 not_configured` with a plain message. Nothing is stored for the `Idempotency-Key`, so the same request succeeds once setup is finished. The same holds for a refusal that rests on money that can still move: `402 insufficient_funds` when the treasury is too small for an allocation, and `422` when a deallocation asks for more than is allocated or withdrawable. Each answer carries `Idempotent-Transient: true`, and the same key is checked afresh once the money is there.
 
 Privy cannot back every rule up. On Base it pins burns to our tills and caps them per day; on HyperCore it pins recipients but cannot cap amounts, which are decimal strings; on Solana it can only allow or refuse Circle's whole CCTP program. So `AddressSigner` checks each till transaction itself right before Privy signs, on all three chains:
 
@@ -200,7 +200,7 @@ The vendoring service keeps each business's referral rules, codes and links; `in
 
 ## Refused trade signatures
 
-The two signing routes (`.../hyperliquid/sign` and `.../solana/sign`) answer a refusal with a stable code and a message written for the caller; routing passes both on unchanged.
+The two signing routes (`.../hyperliquid/sign` and `.../solana/sign`) answer a refusal with a stable code and a message written for the caller; routing passes both on unchanged. Every refusal in the table that rests on the business's settings, the market, the clock or the account (all but the `503`s and `429`, which no retry key keeps anyway) carries `Idempotent-Transient: true`, so routing keeps nothing for the caller's `Idempotency-Key` and the same key is checked again once the condition clears.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
