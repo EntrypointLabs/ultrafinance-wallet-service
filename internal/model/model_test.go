@@ -92,6 +92,17 @@ func TestParseUnitsDown(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadAmount)
 }
 
+// TestNotionalDown checks size times price is rounded down to base units and a negative or unreadable input is refused.
+func TestNotionalDown(t *testing.T) {
+	got, err := NotionalDown("0.5", "3000.1234567", 6)
+	require.NoError(t, err)
+	require.Equal(t, "1500061728", got.String())
+	for _, bad := range [][2]string{{"-1", "2"}, {"1", "x"}, {"", "1"}} {
+		_, err := NotionalDown(bad[0], bad[1], 6)
+		require.ErrorIs(t, err, ErrBadAmount)
+	}
+}
+
 // TestAmountArithmeticDoesNotMutate checks that Add and Sub return new values and the zero value means 0.
 func TestAmountArithmeticDoesNotMutate(t *testing.T) {
 	a, b := NewAmount(10), NewAmount(3)

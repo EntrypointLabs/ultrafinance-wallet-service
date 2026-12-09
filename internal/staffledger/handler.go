@@ -689,18 +689,102 @@ func (h handler) serviceNetworks(c *gin.Context) {
 // @Failure 404 {object} httperror.Response "No such business"
 // @Router /internal/v1/apps/{app_id}/trading-activity [get]
 func (h handler) serviceTradingActivity(c *gin.Context) {
-	appID, err := h.appOf(c)
-	if err != nil {
-		h.d.Fail(c, err)
-		return
-	}
-	from, to, err := windowOf(c)
-	if err != nil {
-		h.d.Fail(c, err)
+	appID, from, to, ok := h.appWindow(c)
+	if !ok {
 		return
 	}
 	out, err := h.statements.TradingActivity(c.Request.Context(), appID, from, to)
 	h.reply(c, http.StatusOK, out, err)
+}
+
+// serviceOpenInterest shows another backend service one business's customers' open perp positions.
+// @Summary Open interest of a business (service)
+// @Description For the vendoring console. The business's customers' open Hyperliquid and Phoenix positions as the open interest worker last read them: now is the latest reading of each venue added up, venues the latest reading per venue and when it was taken, markets the biggest ten markets of those readings, and days every UTC day from from up to to that was read, each with its last reading that day in total and per venue. long and short are notional in USDC base units. A day with no reading is left out. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param from query string true "Start of the window, RFC 3339, inclusive"
+// @Param to query string true "End of the window, RFC 3339, exclusive"
+// @Success 200 {object} openInterestReply
+// @Failure 400 {object} httperror.Response "Missing or invalid from or to"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/open-interest [get]
+func (h handler) serviceOpenInterest(c *gin.Context) {
+	appID, from, to, ok := h.appWindow(c)
+	if !ok {
+		return
+	}
+	out, err := h.statements.OpenInterest(c.Request.Context(), appID, from, to)
+	h.reply(c, http.StatusOK, out, err)
+}
+
+// serviceLiquidations shows another backend service one business's customers' liquidations in a window.
+// @Summary Liquidations of a business (service)
+// @Description For the vendoring console. The business's customers' Hyperliquid and Phoenix positions the venue closed by force from from up to to, as settlement recorded them from the liquidated fills. The fills a venue made at one moment for one account and market count as one liquidation. Gives the count and the long and short notional in USDC base units in total, per venue, per market (the biggest ten), per UTC day that had any, and the latest twenty with the customer, side, size, average price and time. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param from query string true "Start of the window, RFC 3339, inclusive"
+// @Param to query string true "End of the window, RFC 3339, exclusive"
+// @Success 200 {object} liquidationsReply
+// @Failure 400 {object} httperror.Response "Missing or invalid from or to"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/liquidations [get]
+func (h handler) serviceLiquidations(c *gin.Context) {
+	appID, from, to, ok := h.appWindow(c)
+	if !ok {
+		return
+	}
+	out, err := h.statements.Liquidations(c.Request.Context(), appID, from, to)
+	h.reply(c, http.StatusOK, out, err)
+}
+
+// serviceCohorts shows another backend service one business's customers grouped by when they signed up.
+// @Summary Signup cohorts of a business (service)
+// @Description For the vendoring console. The business's customers who signed up from the start of the UTC week (from Monday) or month holding from up to to, grouped by that week or month, oldest first, every period present. Each cohort gives how many signed up, how many traded since, the USDC they traded in base units, and in active how many traded in each period from the signup period (index 0) up to to. Trades are the fills and Solana swaps settlement recorded; fills settled before fills recorded what they traded are not counted. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+// @Tags internal
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param from query string true "Start of the window, RFC 3339, inclusive"
+// @Param to query string true "End of the window, RFC 3339, exclusive"
+// @Param period query string false "week (default) or month"
+// @Success 200 {object} cohortsReply
+// @Failure 400 {object} httperror.Response "Missing or invalid from, to or period"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:read"
+// @Failure 404 {object} httperror.Response "No such business"
+// @Router /internal/v1/apps/{app_id}/cohorts [get]
+func (h handler) serviceCohorts(c *gin.Context) {
+	period := c.DefaultQuery("period", periodWeek)
+	if period != periodWeek && period != periodMonth {
+		h.d.Fail(c, httperror.BadRequest("period must be week or month"))
+		return
+	}
+	appID, from, to, ok := h.appWindow(c)
+	if !ok {
+		return
+	}
+	out, err := h.statements.Cohorts(c.Request.Context(), appID, from, to, period)
+	h.reply(c, http.StatusOK, out, err)
+}
+
+// appWindow reads the business and the from and to query values, writing the failure and reporting false when either is wrong.
+func (h handler) appWindow(c *gin.Context) (int, time.Time, time.Time, bool) {
+	appID, err := h.appOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return 0, time.Time{}, time.Time{}, false
+	}
+	from, to, err := windowOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return 0, time.Time{}, time.Time{}, false
+	}
+	return appID, from, to, true
 }
 
 // windowOf reads the from and to query values and refuses a window that is empty, backwards or longer than maxActivityDays.

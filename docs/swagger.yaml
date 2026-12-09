@@ -1627,6 +1627,34 @@ definitions:
           $ref: '#/definitions/staffledger.venueActivityView'
         type: array
     type: object
+  staffledger.cohortView:
+    properties:
+      active:
+        items:
+          type: integer
+        type: array
+      customers:
+        type: integer
+      start:
+        type: string
+      traders:
+        type: integer
+      volume:
+        type: string
+    type: object
+  staffledger.cohortsReply:
+    properties:
+      cohorts:
+        items:
+          $ref: '#/definitions/staffledger.cohortView'
+        type: array
+      from:
+        type: string
+      period:
+        type: string
+      to:
+        type: string
+    type: object
   staffledger.dayActivityView:
     properties:
       date:
@@ -1657,6 +1685,144 @@ definitions:
       unit:
         type: string
     type: object
+  staffledger.interestDayView:
+    properties:
+      date:
+        type: string
+      long:
+        type: string
+      positions:
+        type: integer
+      short:
+        type: string
+      venues:
+        items:
+          $ref: '#/definitions/staffledger.interestVenueView'
+        type: array
+    type: object
+  staffledger.interestFigures:
+    properties:
+      long:
+        type: string
+      positions:
+        type: integer
+      short:
+        type: string
+    type: object
+  staffledger.interestMarketView:
+    properties:
+      long:
+        type: string
+      positions:
+        type: integer
+      short:
+        type: string
+      symbol:
+        type: string
+      venue:
+        type: string
+    type: object
+  staffledger.interestVenueView:
+    properties:
+      long:
+        type: string
+      positions:
+        type: integer
+      short:
+        type: string
+      taken_at:
+        type: string
+      venue:
+        type: string
+    type: object
+  staffledger.liquidationDayView:
+    properties:
+      count:
+        type: integer
+      date:
+        type: string
+      long:
+        type: string
+      short:
+        type: string
+    type: object
+  staffledger.liquidationFigures:
+    properties:
+      count:
+        type: integer
+      long:
+        type: string
+      short:
+        type: string
+    type: object
+  staffledger.liquidationMarketView:
+    properties:
+      count:
+        type: integer
+      long:
+        type: string
+      short:
+        type: string
+      symbol:
+        type: string
+      venue:
+        type: string
+    type: object
+  staffledger.liquidationVenueView:
+    properties:
+      count:
+        type: integer
+      long:
+        type: string
+      short:
+        type: string
+      venue:
+        type: string
+    type: object
+  staffledger.liquidationView:
+    properties:
+      customer_id:
+        type: string
+      liquidated_at:
+        type: string
+      notional:
+        type: string
+      price:
+        type: string
+      side:
+        type: string
+      size:
+        type: string
+      symbol:
+        type: string
+      venue:
+        type: string
+    type: object
+  staffledger.liquidationsReply:
+    properties:
+      days:
+        items:
+          $ref: '#/definitions/staffledger.liquidationDayView'
+        type: array
+      from:
+        type: string
+      markets:
+        items:
+          $ref: '#/definitions/staffledger.liquidationMarketView'
+        type: array
+      recent:
+        items:
+          $ref: '#/definitions/staffledger.liquidationView'
+        type: array
+      to:
+        type: string
+      total:
+        $ref: '#/definitions/staffledger.liquidationFigures'
+      venues:
+        items:
+          $ref: '#/definitions/staffledger.liquidationVenueView'
+        type: array
+    type: object
   staffledger.networkView:
     properties:
       chain_id:
@@ -1673,6 +1839,29 @@ definitions:
       networks:
         items:
           $ref: '#/definitions/staffledger.networkView'
+        type: array
+    type: object
+  staffledger.openInterestReply:
+    properties:
+      as_of:
+        type: string
+      days:
+        items:
+          $ref: '#/definitions/staffledger.interestDayView'
+        type: array
+      from:
+        type: string
+      markets:
+        items:
+          $ref: '#/definitions/staffledger.interestMarketView'
+        type: array
+      now:
+        $ref: '#/definitions/staffledger.interestFigures'
+      to:
+        type: string
+      venues:
+        items:
+          $ref: '#/definitions/staffledger.interestVenueView'
         type: array
     type: object
   staffledger.periodRequest:
@@ -4360,6 +4549,61 @@ paths:
       summary: Find the customer behind a wallet address
       tags:
       - internal
+  /internal/v1/apps/{app_id}/cohorts:
+    get:
+      description: For the vendoring console. The business's customers who signed
+        up from the start of the UTC week (from Monday) or month holding from up to
+        to, grouped by that week or month, oldest first, every period present. Each
+        cohort gives how many signed up, how many traded since, the USDC they traded
+        in base units, and in active how many traded in each period from the signup
+        period (index 0) up to to. Trades are the fills and Solana swaps settlement
+        recorded; fills settled before fills recorded what they traded are not counted.
+        The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER)
+        with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Start of the window, RFC 3339, inclusive
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: End of the window, RFC 3339, exclusive
+        in: query
+        name: to
+        required: true
+        type: string
+      - description: week (default) or month
+        in: query
+        name: period
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.cohortsReply'
+        "400":
+          description: Missing or invalid from, to or period
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Signup cohorts of a business (service)
+      tags:
+      - internal
   /internal/v1/apps/{app_id}/customer-figures:
     get:
       description: 'For the vendoring console''s customer list. For each named customer
@@ -4699,6 +4943,56 @@ paths:
       summary: Create a business's deposit addresses (service)
       tags:
       - internal
+  /internal/v1/apps/{app_id}/liquidations:
+    get:
+      description: For the vendoring console. The business's customers' Hyperliquid
+        and Phoenix positions the venue closed by force from from up to to, as settlement
+        recorded them from the liquidated fills. The fills a venue made at one moment
+        for one account and market count as one liquidation. Gives the count and the
+        long and short notional in USDC base units in total, per venue, per market
+        (the biggest ten), per UTC day that had any, and the latest twenty with the
+        customer, side, size, average price and time. The window is at most 400 days.
+        Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Start of the window, RFC 3339, inclusive
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: End of the window, RFC 3339, exclusive
+        in: query
+        name: to
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.liquidationsReply'
+        "400":
+          description: Missing or invalid from or to
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Liquidations of a business (service)
+      tags:
+      - internal
   /internal/v1/apps/{app_id}/networks:
     get:
       description: For the vendoring console. What the business's customer wallets,
@@ -4729,6 +5023,56 @@ paths:
       security:
       - ServiceAuth: []
       summary: Holdings per network of a business (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/open-interest:
+    get:
+      description: 'For the vendoring console. The business''s customers'' open Hyperliquid
+        and Phoenix positions as the open interest worker last read them: now is the
+        latest reading of each venue added up, venues the latest reading per venue
+        and when it was taken, markets the biggest ten markets of those readings,
+        and days every UTC day from from up to to that was read, each with its last
+        reading that day in total and per venue. long and short are notional in USDC
+        base units. A day with no reading is left out. The window is at most 400 days.
+        Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Start of the window, RFC 3339, inclusive
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: End of the window, RFC 3339, exclusive
+        in: query
+        name: to
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/staffledger.openInterestReply'
+        "400":
+          description: Missing or invalid from or to
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Open interest of a business (service)
       tags:
       - internal
   /internal/v1/apps/{app_id}/payout-approval-policy:

@@ -1,5 +1,5 @@
 // Builds the staff ledger and business statement routes, and the vendoring service's reads of one business's treasury,
-// treasury activity, holdings per network and trading activity.
+// treasury activity, holdings per network, trading activity, open interest, liquidations and signup cohorts.
 // The caller passes the connections and identity functions: a uf_platform connection for staff postings, a uf_reconciler
 // connection for stamping reconciliation results, the reconciler for on-demand runs, and the mover that sends funds back.
 
@@ -42,6 +42,9 @@ func Module(cfg Config) httpapi.Module {
 		r.Internal.GET("/apps/:app_id/treasury/activity", httpapi.RequireVendoringApp(d), h.serviceTreasuryActivity)
 		r.Internal.GET("/apps/:app_id/networks", httpapi.RequireVendoringApp(d), h.serviceNetworks)
 		r.Internal.GET("/apps/:app_id/trading-activity", httpapi.RequireVendoringApp(d), h.serviceTradingActivity)
+		r.Internal.GET("/apps/:app_id/open-interest", httpapi.RequireVendoringApp(d), h.serviceOpenInterest)
+		r.Internal.GET("/apps/:app_id/liquidations", httpapi.RequireVendoringApp(d), h.serviceLiquidations)
+		r.Internal.GET("/apps/:app_id/cohorts", httpapi.RequireVendoringApp(d), h.serviceCohorts)
 
 		admin := httpapi.RequireStaff(d, httpapi.StaffAdmin)
 		risk := httpapi.RequireStaff(d, httpapi.StaffAdmin, httpapi.StaffRisk)

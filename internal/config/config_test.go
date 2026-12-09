@@ -32,7 +32,7 @@ func TestSectionsRefuseBadValues(t *testing.T) {
 	require.Error(t, (&Hyperliquid{APIURL: "https://x", FallbackURLs: []string{"http://y"}, Timeout: 1}).Validate())
 	chains := Chains{
 		ReaderInterval: 1, ReconcileEvery: 1, FloatCheckEvery: 1, WorkerEvery: 1, WorkerMaxBackoff: 1, WorkerAlertAfter: 1, WorkBackoffMax: time.Minute,
-		IntentCheckEvery: 1, IntentStaleAfter: 1, IntentStuckAfter: 2, HousekeepingEvery: 1, SettlementEvery: 1, ReferralEvery: 1,
+		IntentCheckEvery: 1, IntentStaleAfter: 1, IntentStuckAfter: 2, HousekeepingEvery: 1, SettlementEvery: 1, ReferralEvery: 1, OpenInterestEvery: 1,
 	}
 	require.Error(t, chains.Validate())
 	chains.Solana.RPCURL = "https://api.devnet.solana.com"

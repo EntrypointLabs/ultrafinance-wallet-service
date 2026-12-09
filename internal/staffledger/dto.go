@@ -202,6 +202,111 @@ type activityReply struct {
 	Days     []dayActivityView     `json:"days"`
 }
 
+// interestFigures are open perp positions: long and short notional in USDC base units and how many positions.
+type interestFigures struct {
+	Long      model.Amount `json:"long"`
+	Short     model.Amount `json:"short"`
+	Positions int          `json:"positions"`
+}
+
+// interestVenueView is one venue's open positions as last read, and when.
+type interestVenueView struct {
+	Venue   string    `json:"venue"`
+	TakenAt time.Time `json:"taken_at"`
+	interestFigures
+}
+
+// interestMarketView is one market's open positions on one venue as last read.
+type interestMarketView struct {
+	Venue  string `json:"venue"`
+	Symbol string `json:"symbol"`
+	interestFigures
+}
+
+// interestDayView is one UTC day's open positions as last read that day, in total and per venue read that day.
+type interestDayView struct {
+	Date   string              `json:"date"`
+	Venues []interestVenueView `json:"venues"`
+	interestFigures
+}
+
+// openInterestReply is a business's customers' open perp positions: the latest reading per venue, its biggest markets, and each UTC day of the window that was read.
+type openInterestReply struct {
+	From    time.Time            `json:"from"`
+	To      time.Time            `json:"to"`
+	AsOf    *time.Time           `json:"as_of"`
+	Now     interestFigures      `json:"now"`
+	Venues  []interestVenueView  `json:"venues"`
+	Markets []interestMarketView `json:"markets"`
+	Days    []interestDayView    `json:"days"`
+}
+
+// liquidationFigures are liquidations of one group: how many, and the notional of long and short positions closed, in USDC base units.
+type liquidationFigures struct {
+	Count int          `json:"count"`
+	Long  model.Amount `json:"long"`
+	Short model.Amount `json:"short"`
+}
+
+// liquidationVenueView is one venue's liquidations.
+type liquidationVenueView struct {
+	Venue string `json:"venue"`
+	liquidationFigures
+}
+
+// liquidationMarketView is one market's liquidations on one venue.
+type liquidationMarketView struct {
+	Venue  string `json:"venue"`
+	Symbol string `json:"symbol"`
+	liquidationFigures
+}
+
+// liquidationDayView is one UTC day's liquidations.
+type liquidationDayView struct {
+	Date string `json:"date"`
+	liquidationFigures
+}
+
+// liquidationView is one liquidation: the customer, the market and side of the position closed, the size in base units of the coin, the average price and the notional in USDC base units.
+type liquidationView struct {
+	CustomerID   uuid.UUID    `json:"customer_id"`
+	Venue        string       `json:"venue"`
+	Symbol       string       `json:"symbol"`
+	Side         string       `json:"side"`
+	Size         string       `json:"size"`
+	Price        string       `json:"price"`
+	Notional     model.Amount `json:"notional"`
+	LiquidatedAt time.Time    `json:"liquidated_at"`
+}
+
+// liquidationsReply is a business's customers' liquidations in a window: totals, per venue, per market, per UTC day that had any, and the latest ones.
+type liquidationsReply struct {
+	From    time.Time               `json:"from"`
+	To      time.Time               `json:"to"`
+	Total   liquidationFigures      `json:"total"`
+	Venues  []liquidationVenueView  `json:"venues"`
+	Markets []liquidationMarketView `json:"markets"`
+	Days    []liquidationDayView    `json:"days"`
+	Recent  []liquidationView       `json:"recent"`
+}
+
+// cohortView is the customers who signed up in one period: how many, how many traded since, what they traded in USDC base units, and how many traded in each period from signup on.
+type cohortView struct {
+	Start     string       `json:"start"`
+	Customers int          `json:"customers"`
+	Traders   int          `json:"traders"`
+	Volume    model.Amount `json:"volume"`
+	Active    []int        `json:"active"`
+}
+
+// cohortsReply is a business's customers grouped by the week or month they signed up, oldest first.
+type cohortsReply struct {
+	From    time.Time    `json:"from"`
+	To      time.Time    `json:"to"`
+	Period  string       `json:"period"`
+	Cohorts []cohortView `json:"cohorts"`
+}
+
 // entryView is one ledger entry on a business's own account.
 type entryView struct {
 	Seq           int64        `json:"seq"`

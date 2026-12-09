@@ -197,6 +197,17 @@ func TestVendoringRoutes(t *testing.T) {
 	w := send(http.MethodGet, base+"/treasury", "", httpapi.ScopeInternalRead)
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Contains(t, w.Body.String(), `"balances"`)
+	window := "?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z"
+	for _, path := range []string{"/open-interest", "/liquidations", "/cohorts", "/cohorts" + window + "&period=month"} {
+		if !strings.Contains(path, "?") {
+			path += window
+		}
+		require.Equal(t, http.StatusForbidden, sendAs(routing, http.MethodGet, base+path, "", httpapi.ScopeInternalRead).Code, "routing may not read %s", path)
+		w := send(http.MethodGet, base+path, "", httpapi.ScopeInternalRead)
+		require.Equal(t, http.StatusOK, w.Code, path)
+	}
+	require.Equal(t, http.StatusBadRequest, send(http.MethodGet, base+"/cohorts"+window+"&period=year", "", httpapi.ScopeInternalRead).Code)
+	require.Equal(t, http.StatusBadRequest, send(http.MethodGet, base+"/liquidations?from=2026-11-01T00:00:00Z", "", httpapi.ScopeInternalRead).Code)
 	require.Equal(t, http.StatusBadRequest, send(http.MethodGet, base+"/referral-rewards?customer_id=nope", "", httpapi.ScopeInternalRead).Code)
 	require.Equal(t, http.StatusNotFound, send(http.MethodGet, "/internal/v1/apps/999999999/payouts", "", httpapi.ScopeInternalRead).Code)
 	require.Equal(t, http.StatusUnauthorized, call(e, http.MethodGet, base+"/payouts", ""))

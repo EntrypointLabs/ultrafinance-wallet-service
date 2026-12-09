@@ -1211,3 +1211,93 @@ func TestPhoenixPagingCapKeepsTheCursor(t *testing.T) {
 	require.Equal(t, []string{"phx:trade:newest:" + va.AccountAddress, "phx:trade:oldest:" + va.AccountAddress}, booked())
 	testdb.LedgerBalanced(t, d)
 }
+
+// liquidatedVenue serves a fill Hyperliquid made to liquidate the account, split over two fills, and a fill the account took against another account's liquidation.
+type liquidatedVenue struct {
+	builderVenue
+}
+
+// Fills returns two fills closing the account's short by liquidation and one fill made by someone else's liquidation.
+func (f *liquidatedVenue) Fills(_ context.Context, account string, start, _ time.Time) ([]hyperliquid.Fill, error) {
+	own := &hyperliquid.FillLiquidation{LiquidatedUser: strings.ToUpper(account[:2]) + account[2:], MarkPx: "2", Method: "market"}
+	other := &hyperliquid.FillLiquidation{LiquidatedUser: "0x00000000000000000000000000000000000000ff", MarkPx: "50", Method: "market"}
+	return since(start, []hyperliquid.Fill{
+		{Tid: 21, Time: f.at + 1000, Coin: "ETH", Sz: "1", Px: "2", StartPosition: "-1.5", ClosedPnl: "-1", Fee: "0", FeeToken: "USDC", Liquidation: own},
+		{Tid: 22, Time: f.at + 1000, Coin: "ETH", Sz: "0.5", Px: "2.5", StartPosition: "-0.5", ClosedPnl: "-0.5", Fee: "0", FeeToken: "USDC", Liquidation: own},
+		{Tid: 23, Time: f.at + 2000, Coin: "BTC", Sz: "1", Px: "50", StartPosition: "0", ClosedPnl: "0", Fee: "0.01", FeeToken: "USDC", Liquidation: other},
+	}, func(x hyperliquid.Fill) int64 { return x.Time }), nil
+}
+
+// TestLiquidationFillsRecordedOnce checks that racing settlements record each liquidation of the account once, and none for another account's.
+func TestLiquidationFillsRecordedOnce(t *testing.T) {
+	ctx := context.Background()
+	d := testdb.New(t)
+	assets := testdb.Seed(t, d.Admin)
+	till := seededTill(t, d, assets)
+	va, _ := funded(t, d, assets, till, 1, 20*usdc)
+	venue := &liquidatedVenue{builderVenue{fakeVenue{at: time.Now().UnixMilli()}}}
+	for range 2 {
+		var wg sync.WaitGroup
+		for range 3 {
+			w := settlement.New(d.App.DB, venue, testdb.ChainHyperCore, zap.NewNop())
+			wg.Go(func() {
+				_, err := w.RunOnce(ctx)
+				require.NoError(t, err)
+			})
+		}
+		wg.Wait()
+	}
+
+	require.Equal(t, 3, rowCount(t, d, "venue_fill", ""))
+	var got []string
+	require.NoError(t, d.Admin.NewSelect().Table("venue_liquidation").ColumnExpr("external_ref || ' ' || side || ' ' || size || ' ' || notional").
+		Where("venue_account_id = ?", va.ID).OrderExpr("external_ref").Scan(ctx, &got))
+	require.Equal(t, []string{
+		"hl:fill:21:" + va.AccountAddress + " short 1 2000000",
+		"hl:fill:22:" + va.AccountAddress + " short 0.5 1250000",
+	}, got)
+	testdb.LedgerBalanced(t, d)
+}
+
+// TestPhoenixAPIReadsLiquidationsAndPositions checks that Phoenix liquidations of the trader and open long and short positions are read.
+func TestPhoenixAPIReadsLiquidationsAndPositions(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/trader/AUTH/trades-history":
+			trade := func(id, instruction, liquidity, before, delta string) map[string]any {
+				return map[string]any{
+					"fillId": id, "timestamp": "2026-11-09T20:00:00Z", "marketSymbol": "SOL", "baseLotsBefore": before,
+					"baseLotsDelta": delta, "price": "100", "realizedPnl": "-1", "fees": "0", "instructionType": instruction, "liquidity": liquidity,
+				}
+			}
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"hasMore": false, "data": []any{
+				trade("liq", "LiquidateViaMarketOrder", "taker", "2", "-2"),
+				trade("maker", "LiquidateViaMarketOrder", "maker", "-1", "1"),
+				trade("plain", "PlaceMarketOrder", "taker", "0", "1"),
+			}}))
+		case "/v1/trader/state/AUTH":
+			value := func(ui string) map[string]any { return map[string]any{"positionValue": map[string]any{"ui": ui}} }
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"slot": 1, "snapshot": map[string]any{"subaccounts": []any{
+				map[string]any{"subaccountIndex": 0, "collateral": "10", "margin": map[string]any{"positions": map[string]any{"SOL": value("12.5")}}},
+				map[string]any{"subaccountIndex": 1, "collateral": "5", "margin": map[string]any{"positions": map[string]any{"BTC": value("-3.25")}}},
+				map[string]any{"subaccountIndex": 2, "collateral": "0", "margin": map[string]any{"positions": map[string]any{}}},
+			}}}))
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	api := settlement.PhoenixAPI{Base: srv.URL, HTTP: srv.Client()}
+
+	trades, err := api.Trades(context.Background(), "AUTH", time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, trades, 3)
+	require.Equal(t, []string{"long", "", ""}, []string{trades[0].Liquidated, trades[1].Liquidated, trades[2].Liquidated})
+	positions, err := api.Positions(context.Background(), "AUTH")
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, p := range positions {
+		got[p.Symbol] = p.Value.String()
+	}
+	require.Equal(t, map[string]string{"SOL": "12.5", "BTC": "-3.25"}, got)
+}

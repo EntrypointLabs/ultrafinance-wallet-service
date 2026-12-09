@@ -1,7 +1,7 @@
 // Phoenix perp trades, posted like Hyperliquid fills: realised pnl as trade_settlement and the fee as venue_fee on the
 // customer's Phoenix collateral. Collateral deposits and withdrawals are venue_transfer and settled funding payments
-// trade_settlement, keyed by market, subaccount and time. PhoenixAPI reads the histories newest first back to the
-// cursor; Balance reads settled collateral for reconciliation.
+// trade_settlement, keyed by market, subaccount and time; a trade Phoenix made to liquidate the trader is also a liquidation.
+// PhoenixAPI reads the histories newest first back to the cursor, settled collateral and the open positions.
 
 package settlement
 
@@ -43,7 +43,7 @@ const (
 	PhoenixCollateralDigits = 6
 )
 
-// PhoenixTrade is one Phoenix fill with what it realised and traded: pnl and fee are decimal USDC, a negative fee is a rebate, and size is signed base units.
+// PhoenixTrade is one Phoenix fill: pnl and fee in decimal USDC (a negative fee is a rebate), size in signed base units, and Liquidated the side a liquidation of the trader closed.
 type PhoenixTrade struct {
 	ID          string
 	Time        time.Time
@@ -52,7 +52,14 @@ type PhoenixTrade struct {
 	Symbol      string
 	Size        string
 	Price       string
+	Liquidated  string
 }
+
+// These are the prefix of the instructions Phoenix liquidates a trader with and the liquidity of the trader it closes.
+const (
+	phoenixLiquidatePrefix = "Liquidate"
+	phoenixTaker           = "taker"
+)
 
 // PhoenixCollateral is one USDC collateral move of a Phoenix account's cross-margin trader: Amount is in Phoenix's
 // native units, positive into Phoenix and negative out of it; Ref names it uniquely for the account.
@@ -114,6 +121,9 @@ type phoenixTradePage struct {
 		MarketSymbol  string  `json:"marketSymbol"`
 		BaseLotsDelta string  `json:"baseLotsDelta"`
 		Price         string  `json:"price"`
+		BaseBefore    string  `json:"baseLotsBefore"`
+		Instruction   string  `json:"instructionType"`
+		Liquidity     string  `json:"liquidity"`
 	} `json:"data"`
 	phoenixPaging
 }
@@ -191,7 +201,11 @@ func (p PhoenixAPI) Trades(ctx context.Context, account string, since time.Time)
 			default:
 				return false, fmt.Errorf("settlement: phoenix trade at %s has no fill id or signature", t.Timestamp)
 			}
-			out = append(out, PhoenixTrade{ID: id, Time: at, RealizedPnl: t.RealizedPnl, Fee: t.Fees, Symbol: t.MarketSymbol, Size: t.BaseLotsDelta, Price: t.Price})
+			trade := PhoenixTrade{ID: id, Time: at, RealizedPnl: t.RealizedPnl, Fee: t.Fees, Symbol: t.MarketSymbol, Size: t.BaseLotsDelta, Price: t.Price}
+			if strings.HasPrefix(t.Instruction, phoenixLiquidatePrefix) && t.Liquidity == phoenixTaker {
+				trade.Liquidated = liquidationSide(t.BaseBefore)
+			}
+			out = append(out, trade)
 		}
 		return older, nil
 	})
@@ -267,23 +281,65 @@ type PhoenixBalance struct {
 	Slot       uint64
 }
 
-// phoenixTraderState is the part of Phoenix's /v1/trader/state reply the balance needs: each subaccount's quote collateral.
+// phoenixTraderState is each subaccount's collateral and signed open position values from Phoenix's /v1/trader/state reply.
 type phoenixTraderState struct {
 	Slot     uint64 `json:"slot"`
 	Snapshot struct {
 		Subaccounts []struct {
 			SubaccountIndex int    `json:"subaccountIndex"`
 			Collateral      string `json:"collateral"`
+			Margin          *struct {
+				Positions map[string]struct {
+					PositionValue struct {
+						UI string `json:"ui"`
+					} `json:"positionValue"`
+				} `json:"positions"`
+			} `json:"margin"`
 		} `json:"subaccounts"`
 	} `json:"snapshot"`
 }
 
-// Balance reads a trader's settled USDC collateral over all its subaccounts from /v1/trader/state.
-func (p PhoenixAPI) Balance(ctx context.Context, account string) (PhoenixBalance, error) {
+// PhoenixPosition is one open position of a Phoenix trader in one subaccount: its market and its decimal USD value, negative for a short.
+type PhoenixPosition struct {
+	Symbol string
+	Value  decimal.Decimal
+}
+
+// traderState reads a trader's state from /v1/trader/state.
+func (p PhoenixAPI) traderState(ctx context.Context, account string) (phoenixTraderState, error) {
 	q := url.Values{}
 	q.Set("traderPdaIndex", strconv.Itoa(p.PDAIndex))
 	var st phoenixTraderState
-	if err := p.get(ctx, "/v1/trader/state/"+url.PathEscape(account), q, &st); err != nil {
+	err := p.get(ctx, "/v1/trader/state/"+url.PathEscape(account), q, &st)
+	return st, err
+}
+
+// Positions reads a trader's open positions over all its subaccounts from /v1/trader/state, refusing a value it cannot read.
+func (p PhoenixAPI) Positions(ctx context.Context, account string) ([]PhoenixPosition, error) {
+	st, err := p.traderState(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	out := []PhoenixPosition{}
+	for _, sa := range st.Snapshot.Subaccounts {
+		if sa.Margin == nil {
+			continue
+		}
+		for symbol, pos := range sa.Margin.Positions {
+			v, err := decimal.NewFromString(pos.PositionValue.UI)
+			if err != nil {
+				return nil, fmt.Errorf("settlement: phoenix subaccount %d %s position value %q: %w", sa.SubaccountIndex, symbol, pos.PositionValue.UI, err)
+			}
+			out = append(out, PhoenixPosition{Symbol: symbol, Value: v})
+		}
+	}
+	return out, nil
+}
+
+// Balance reads a trader's settled USDC collateral over all its subaccounts from /v1/trader/state.
+func (p PhoenixAPI) Balance(ctx context.Context, account string) (PhoenixBalance, error) {
+	st, err := p.traderState(ctx, account)
+	if err != nil {
 		return PhoenixBalance{}, err
 	}
 	total := decimal.Zero
@@ -376,6 +432,7 @@ func phoenixEvent(t PhoenixTrade, acc account) (event, error) {
 		if strings.HasPrefix(t.Size, "-") {
 			traded.side = sideSell
 		}
+		traded.liquidated = t.Liquidated
 	}
 	return event{at: t.Time.UnixMilli(), ref: "phx:trade:" + t.ID, pnl: pnl, fee: fee, builder: model.NewAmount(0), fill: traded}, nil
 }

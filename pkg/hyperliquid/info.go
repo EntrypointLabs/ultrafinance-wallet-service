@@ -51,23 +51,31 @@ func (c *Client) AccountExists(ctx context.Context, account string) (bool, error
 	return role != RoleMissing, nil
 }
 
-// Fill is one executed trade, with the realised profit or loss it closed and the fee charged; Fee includes BuilderFee, which is absent when zero.
+// FillLiquidation is what Hyperliquid adds to a fill made by a liquidation: whose account was liquidated, the mark price and how.
+type FillLiquidation struct {
+	LiquidatedUser string `json:"liquidatedUser"`
+	MarkPx         string `json:"markPx"`
+	Method         string `json:"method"`
+}
+
+// Fill is one executed trade, with the realised profit or loss it closed and the fee charged; Fee includes BuilderFee, which is absent when zero, and Liquidation is set only on a liquidation fill.
 type Fill struct {
-	Coin          string `json:"coin"`
-	Px            string `json:"px"`
-	Sz            string `json:"sz"`
-	Side          string `json:"side"`
-	Time          int64  `json:"time"`
-	StartPosition string `json:"startPosition"`
-	Dir           string `json:"dir"`
-	ClosedPnl     string `json:"closedPnl"`
-	Hash          string `json:"hash"`
-	Oid           int64  `json:"oid"`
-	Crossed       bool   `json:"crossed"`
-	Fee           string `json:"fee"`
-	FeeToken      string `json:"feeToken"`
-	BuilderFee    string `json:"builderFee"`
-	Tid           int64  `json:"tid"`
+	Coin          string           `json:"coin"`
+	Px            string           `json:"px"`
+	Sz            string           `json:"sz"`
+	Side          string           `json:"side"`
+	Time          int64            `json:"time"`
+	StartPosition string           `json:"startPosition"`
+	Dir           string           `json:"dir"`
+	ClosedPnl     string           `json:"closedPnl"`
+	Hash          string           `json:"hash"`
+	Oid           int64            `json:"oid"`
+	Crossed       bool             `json:"crossed"`
+	Fee           string           `json:"fee"`
+	FeeToken      string           `json:"feeToken"`
+	BuilderFee    string           `json:"builderFee"`
+	Tid           int64            `json:"tid"`
+	Liquidation   *FillLiquidation `json:"liquidation"`
 }
 
 // ExternalRef is the id stored on the ledger for this fill: its trade id, unique per account.

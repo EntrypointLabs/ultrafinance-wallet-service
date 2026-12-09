@@ -145,6 +145,7 @@ type Chains struct {
 	HousekeepingEvery  time.Duration `env:"HOUSEKEEPING_EVERY" envDefault:"1h"`
 	SettlementEvery    time.Duration `env:"SETTLEMENT_EVERY" envDefault:"30s"`
 	ReferralEvery      time.Duration `env:"REFERRAL_EVERY" envDefault:"30s"`
+	OpenInterestEvery  time.Duration `env:"OPEN_INTEREST_EVERY" envDefault:"15m"`
 	CustomerSOLFloat   uint64        `env:"SOLANA_CUSTOMER_SOL_FLOAT_LAMPORTS" envDefault:"10000000"`
 	Solana             solana.Config
 }
@@ -657,9 +658,9 @@ func (d *Deployment) Validate() error {
 // Validate checks that the background intervals are positive, the intent ages are in order and no start block is negative.
 func (c *Chains) Validate() error {
 	var errs []error
-	for _, d := range []time.Duration{c.ReaderInterval, c.ReconcileEvery, c.FloatCheckEvery, c.WorkerEvery, c.WorkerMaxBackoff, c.IntentCheckEvery, c.IntentStaleAfter, c.IntentStuckAfter, c.HousekeepingEvery, c.SettlementEvery, c.ReferralEvery} {
+	for _, d := range []time.Duration{c.ReaderInterval, c.ReconcileEvery, c.FloatCheckEvery, c.WorkerEvery, c.WorkerMaxBackoff, c.IntentCheckEvery, c.IntentStaleAfter, c.IntentStuckAfter, c.HousekeepingEvery, c.SettlementEvery, c.ReferralEvery, c.OpenInterestEvery} {
 		if d <= 0 {
-			errs = append(errs, errors.New("CHAIN_READER_INTERVAL, RECONCILE_EVERY, TILL_FLOAT_CHECK_EVERY, WORKER_INTERVAL, WORKER_MAX_BACKOFF, INTENT_CHECK_EVERY, INTENT_STALE_AFTER, INTENT_STUCK_AFTER, HOUSEKEEPING_EVERY, SETTLEMENT_EVERY and REFERRAL_EVERY must be positive"))
+			errs = append(errs, errors.New("CHAIN_READER_INTERVAL, RECONCILE_EVERY, TILL_FLOAT_CHECK_EVERY, WORKER_INTERVAL, WORKER_MAX_BACKOFF, INTENT_CHECK_EVERY, INTENT_STALE_AFTER, INTENT_STUCK_AFTER, HOUSEKEEPING_EVERY, SETTLEMENT_EVERY, REFERRAL_EVERY and OPEN_INTEREST_EVERY must be positive"))
 			break
 		}
 	}

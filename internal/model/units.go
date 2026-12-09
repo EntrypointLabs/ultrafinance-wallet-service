@@ -8,6 +8,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strings"
 )
@@ -49,6 +50,16 @@ func ParseUnitsDown(s string, decimals int16) (Amount, error) {
 		return NewAmount(0), nil
 	}
 	return parseUnits(s, decimals, true)
+}
+
+// NotionalDown multiplies an unsigned size by a price, both decimal strings, and returns the value in base units rounded down.
+func NotionalDown(size, price string, decimals int16) (Amount, error) {
+	sz, ok1 := new(big.Rat).SetString(size)
+	px, ok2 := new(big.Rat).SetString(price)
+	if !ok1 || !ok2 || sz.Sign() < 0 || px.Sign() < 0 {
+		return Amount{}, fmt.Errorf("%w: size %q or price %q", ErrBadAmount, size, price)
+	}
+	return ParseUnitsDown(new(big.Rat).Mul(sz, px).FloatString(int(decimals)+1), decimals)
 }
 
 // parseUnits splits the text into whole and fraction digits and scales it to base units.

@@ -46,6 +46,7 @@ import (
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/intentcheck"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/movement"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/openinterest"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/payout"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/platformsetup"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/provisioning"
@@ -514,6 +515,10 @@ func (a *app) workers(ctx context.Context) ([]job, error) {
 	movements := movement.NewWorker(a.db.app.DB, a.mover, a.gate, builderfee.Completers(referral.Completers(allocation.Completers())), a.log).WithAlerter(a.alerts).
 		WithSolana(movement.SolanaOptions{RPC: a.c.solana, Signer: a.c.signer.Solana(), FloatLamports: a.cfg.Chains.CustomerSOLFloat})
 	accruer, payer := referral.NewAccruer(a.db.app.DB, a.log), referral.NewPayer(a.db.app.DB, a.allocation, a.alerts, a.log)
+	openInterest := openinterest.New(a.db.app.DB, map[string]openinterest.Reader{
+		openinterest.VenueHyperliquid: openinterest.Hyperliquid{States: a.c.hl},
+		openinterest.VenuePhoenix:     openinterest.Phoenix{Venue: settlement.PhoenixAPI{Base: a.cfg.Trading.PhoenixAPIURL}},
+	}, a.cfg.Chains.OpenInterestEvery, a.log)
 	jobs := []job{
 		{"movements", every, counted(movements.RunOnce)},
 		{"payouts", every, counted(func(ctx context.Context) (int, error) { return a.payouts.DispatchOnce(ctx, 0) })},
@@ -550,6 +555,7 @@ func (a *app) workers(ctx context.Context) ([]job, error) {
 		{"intent check", a.cfg.Chains.IntentCheckEvery, counted(intents.RunOnce)},
 		{"referral accrual", a.cfg.Chains.ReferralEvery, counted(accruer.RunOnce)},
 		{"referral payouts", a.cfg.Chains.ReferralEvery, counted(payer.RunOnce)},
+		{"open interest", a.cfg.Chains.OpenInterestEvery, counted(openInterest.RunOnce)},
 	}
 	for _, r := range readers {
 		jobs = append(jobs, job{"chain reader " + r.Chain(), a.cfg.Chains.ReaderInterval, r.Scan})

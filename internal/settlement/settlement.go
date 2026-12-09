@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +41,8 @@ const (
 	actorID             = "settlement-worker"
 	unitUSDC            = "USDC"
 	maxPeriodHops       = 100
+	sideLong            = "long"
+	sideShort           = "short"
 )
 
 var ErrNoBuilder = errors.New("settlement: no builder wallet")
@@ -112,15 +113,16 @@ type event struct {
 	fill       *fillTrade
 }
 
-// fillTrade is what a fill traded: market, size, price, notional in USDC base units, and when known its side, order id and fee in decimal USDC.
+// fillTrade is what a fill traded: market, size, price, notional in USDC base units, when known its side, order id and fee in decimal USDC, and the side a liquidation closed.
 type fillTrade struct {
-	symbol   string
-	size     string
-	price    string
-	notional model.Amount
-	side     string
-	orderID  string
-	fee      string
+	symbol     string
+	size       string
+	price      string
+	notional   model.Amount
+	side       string
+	orderID    string
+	fee        string
+	liquidated string
 }
 
 // venueFill is one settled fill's trade, written once with its posts.
@@ -142,22 +144,42 @@ type venueFill struct {
 	FilledAt       time.Time    `bun:"filled_at"`
 }
 
+// venueLiquidation is one fill a venue made to close a customer's position by force, written once with the fill.
+type venueLiquidation struct {
+	bun.BaseModel `bun:"table:venue_liquidation,alias:venue_liquidation"`
+
+	AppID          int          `bun:"app_id,pk"`
+	ExternalRef    string       `bun:"external_ref,pk"`
+	VenueAccountID uuid.UUID    `bun:"venue_account_id"`
+	CustomerID     uuid.UUID    `bun:"customer_id"`
+	Venue          string       `bun:"venue"`
+	Symbol         string       `bun:"symbol"`
+	Side           string       `bun:"side"`
+	Size           string       `bun:"size"`
+	Price          string       `bun:"price"`
+	Notional       model.Amount `bun:"notional"`
+	LiquidatedAt   time.Time    `bun:"liquidated_at"`
+}
+
 // newFillTrade reads a fill's market, unsigned size and price and works out its notional in base units rounded down, or nil when the venue gave none of them.
 func newFillTrade(symbol, size, price string, decimals int16) (*fillTrade, error) {
 	if symbol == "" || size == "" || price == "" {
 		return nil, nil
 	}
 	size = strings.TrimPrefix(size, "-")
-	sz, ok1 := new(big.Rat).SetString(size)
-	px, ok2 := new(big.Rat).SetString(price)
-	if !ok1 || !ok2 || sz.Sign() < 0 || px.Sign() < 0 {
-		return nil, fmt.Errorf("settlement: fill size %q or price %q is not a decimal", size, price)
-	}
-	notional, err := model.ParseUnitsDown(new(big.Rat).Mul(sz, px).FloatString(int(decimals)+1), decimals)
+	notional, err := model.NotionalDown(size, price, decimals)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("settlement: fill: %w", err)
 	}
 	return &fillTrade{symbol: symbol, size: size, price: price, notional: notional}, nil
+}
+
+// liquidationSide names the side of the position a liquidation closed from the position before it: "short" when it was negative, else "long".
+func liquidationSide(before string) string {
+	if strings.HasPrefix(before, "-") {
+		return sideShort
+	}
+	return sideLong
 }
 
 // transferDelta is the part of a non-funding ledger update that says who paid what fee.
@@ -467,6 +489,9 @@ func fillEvent(f hyperliquid.Fill, acc account) (event, error) {
 		if f.FeeToken == "" || f.FeeToken == unitUSDC {
 			traded.fee = f.Fee
 		}
+		if f.Liquidation != nil && strings.EqualFold(f.Liquidation.LiquidatedUser, acc.va.AccountAddress) {
+			traded.liquidated = liquidationSide(f.StartPosition)
+		}
 	}
 	return event{at: f.Time, ref: f.ExternalRef(), pnl: pnl, fee: fee, builder: builder, fill: traded}, nil
 }
@@ -548,7 +573,7 @@ func (w *Worker) post(ctx context.Context, acc account, e event) error {
 	})
 }
 
-// recordFill writes what a fill event traded on the venue account va, once per fill however often it is settled; other events write nothing.
+// recordFill writes what a fill event traded on the venue account va, and the liquidation when the venue closed the position by force, once per fill however often it is settled; other events write nothing.
 func (w *Worker) recordFill(ctx context.Context, db bun.IDB, acc account, va model.VenueAccount, e event) error {
 	if e.fill == nil {
 		return nil
@@ -560,6 +585,17 @@ func (w *Worker) recordFill(ctx context.Context, db bun.IDB, acc account, va mod
 	}
 	if _, err := db.NewInsert().Model(&row).On("conflict (app_id, external_ref) do nothing").Exec(ctx); err != nil {
 		return fmt.Errorf("settlement: record fill: %w", err)
+	}
+	if e.fill.liquidated == "" {
+		return nil
+	}
+	liq := venueLiquidation{
+		AppID: row.AppID, ExternalRef: row.ExternalRef, VenueAccountID: row.VenueAccountID, CustomerID: row.CustomerID,
+		Venue: row.Venue, Symbol: row.Symbol, Side: e.fill.liquidated, Size: row.Size, Price: row.Price, Notional: row.Notional,
+		LiquidatedAt: row.FilledAt,
+	}
+	if _, err := db.NewInsert().Model(&liq).On("conflict (app_id, external_ref) do nothing").Exec(ctx); err != nil {
+		return fmt.Errorf("settlement: record liquidation: %w", err)
 	}
 	return nil
 }

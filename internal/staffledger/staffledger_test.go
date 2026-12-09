@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -709,4 +710,150 @@ func TestTreasuryActivity(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, older, 1)
 	require.Equal(t, all[1].ID, older[0].ID)
+}
+
+// TestOpenInterestReadsLatestAndDays checks an app with no readings has nothing open, and an app's latest reading per venue, its biggest markets and each read day.
+func TestOpenInterestReadsLatestAndDays(t *testing.T) {
+	ctx := context.Background()
+	d := testdb.New(t)
+	testdb.Seed(t, d.Admin)
+	app := testdb.App(t, d.Admin)
+	empty := testdb.App(t, d.Admin)
+	statements := staffledger.NewStatements(d.App)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	day := func(venue string, at time.Time, long, short int64, positions int) {
+		_, err := d.Admin.NewRaw(`insert into open_interest_day (app_id, venue, day, long_notional, short_notional, positions, taken_at) values (?, ?, ?, ?, ?, ?, ?)`,
+			app.AppID, venue, at, long, short, positions, at.Add(time.Hour)).Exec(ctx)
+		require.NoError(t, err)
+	}
+	market := func(venue, symbol string, at time.Time, long, short int64, positions int) {
+		_, err := d.Admin.NewRaw(`insert into open_interest_market (app_id, venue, symbol, day, long_notional, short_notional, positions, taken_at) values (?, ?, ?, ?, ?, ?, ?, ?)`,
+			app.AppID, venue, symbol, at, long, short, positions, at.Add(time.Hour)).Exec(ctx)
+		require.NoError(t, err)
+	}
+	day("hyperliquid", today.AddDate(0, 0, -2), 1_000_000, 0, 1)
+	day("hyperliquid", today, 5_000_000, 2_000_000, 3)
+	market("hyperliquid", "BTC", today, 5_000_000, 0, 2)
+	market("hyperliquid", "ETH", today, 0, 2_000_000, 1)
+	market("hyperliquid", "SOL", today, 0, 0, 0)
+	day("phoenix", today.AddDate(0, 0, -1), 0, 3_000_000, 1)
+	market("phoenix", "SOL", today.AddDate(0, 0, -1), 0, 3_000_000, 1)
+
+	none, err := statements.OpenInterest(ctx, empty.AppID, today.AddDate(0, 0, -6), today.AddDate(0, 0, 1))
+	require.NoError(t, err)
+	require.Nil(t, none.AsOf)
+	require.Equal(t, "0", none.Now.Long.String())
+	require.Empty(t, none.Days)
+	require.Empty(t, none.Markets)
+
+	got, err := statements.OpenInterest(ctx, app.AppID, today.AddDate(0, 0, -6), today.AddDate(0, 0, 1))
+	require.NoError(t, err)
+	require.NotNil(t, got.AsOf)
+	require.Equal(t, today.Add(time.Hour), got.AsOf.UTC())
+	require.Equal(t, "5000000", got.Now.Long.String())
+	require.Equal(t, "5000000", got.Now.Short.String())
+	require.Equal(t, 4, got.Now.Positions)
+	require.Len(t, got.Venues, 2)
+	var markets []string
+	for _, m := range got.Markets {
+		markets = append(markets, m.Venue+" "+m.Symbol)
+	}
+	require.Equal(t, []string{"hyperliquid BTC", "phoenix SOL", "hyperliquid ETH"}, markets, "biggest first, closed markets left out")
+	require.Len(t, got.Days, 3)
+	require.Equal(t, today.AddDate(0, 0, -2).Format(time.DateOnly), got.Days[0].Date)
+	require.Equal(t, "7000000", got.Days[2].Long.Add(got.Days[2].Short).String())
+
+	older, err := statements.OpenInterest(ctx, app.AppID, today.AddDate(0, 0, -6), today.AddDate(0, 0, -1))
+	require.NoError(t, err)
+	require.Len(t, older.Days, 1, "only days in the window")
+	require.Len(t, older.Venues, 2, "the latest reading is always the latest")
+}
+
+// TestLiquidationsFoldFillsPerEvent checks the fills of one liquidation count once, totals split by side, and the latest come first.
+func TestLiquidationsFoldFillsPerEvent(t *testing.T) {
+	ctx := context.Background()
+	d := testdb.New(t)
+	testdb.Seed(t, d.Admin)
+	app := testdb.App(t, d.Admin)
+	customer := testdb.Customer(t, d.Admin, app)
+	statements := staffledger.NewStatements(d.App)
+	hl := model.VenueAccount{AppID: app.AppID, CustomerID: customer.ID, Venue: "hyperliquid", AccountAddress: "0x00000000000000000000000000000000000000d6"}
+	insert(t, d, &hl)
+	now := time.Now().UTC().Truncate(time.Second)
+	liquidated := func(ref, symbol, side, size, price string, notional int64, at time.Time) {
+		_, err := d.Admin.NewRaw(`insert into venue_liquidation (app_id, external_ref, venue_account_id, customer_id, venue, symbol, side, size, price, notional, liquidated_at)
+			values (?, ?, ?, ?, 'hyperliquid', ?, ?, ?, ?, ?, ?)`, app.AppID, ref, hl.ID, customer.ID, symbol, side, size, price, notional, at).Exec(ctx)
+		require.NoError(t, err)
+	}
+	liquidated("hl:fill:1", "ETH", "long", "1", "2000", 2_000_000_000, now.Add(-2*time.Hour))
+	liquidated("hl:fill:2", "ETH", "long", "1", "1000", 1_000_000_000, now.Add(-2*time.Hour))
+	liquidated("hl:fill:3", "BTC", "short", "0.1", "50000", 5_000_000_000, now.Add(-time.Hour))
+
+	empty, err := statements.Liquidations(ctx, app.AppID, now.Add(-48*time.Hour), now.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Zero(t, empty.Total.Count)
+	require.Empty(t, empty.Recent)
+
+	got, err := statements.Liquidations(ctx, app.AppID, now.Add(-24*time.Hour), now)
+	require.NoError(t, err)
+	require.Equal(t, 2, got.Total.Count)
+	require.Equal(t, "3000000000", got.Total.Long.String())
+	require.Equal(t, "5000000000", got.Total.Short.String())
+	require.Len(t, got.Venues, 1)
+	require.Equal(t, "BTC", got.Markets[0].Symbol)
+	require.Len(t, got.Recent, 2)
+	require.Equal(t, "BTC", got.Recent[0].Symbol)
+	require.Equal(t, "2", got.Recent[1].Size)
+	require.Equal(t, "1500", got.Recent[1].Price, "the average price of the fills")
+	require.Equal(t, customer.ID, got.Recent[1].CustomerID)
+}
+
+// TestCohortsCountTradersPerPeriod checks customers group by signup week and month, and each later period counts who traded in it once.
+func TestCohortsCountTradersPerPeriod(t *testing.T) {
+	ctx := context.Background()
+	d := testdb.New(t)
+	testdb.Seed(t, d.Admin)
+	app := testdb.App(t, d.Admin)
+	statements := staffledger.NewStatements(d.App)
+	monday := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	signup := func(at time.Time) model.Customer {
+		c := model.Customer{AppID: app.AppID, RefHMAC: []byte(uuid.NewString()[:32]), CreatedAt: at}
+		insert(t, d, &c)
+		return c
+	}
+	first := signup(monday.Add(time.Hour))
+	signup(monday.Add(50 * time.Hour))
+	later := signup(monday.AddDate(0, 0, 8))
+	fill := func(c model.Customer, n int, at time.Time, notional int64) {
+		va := model.VenueAccount{AppID: app.AppID, CustomerID: c.ID, Venue: "hyperliquid", AccountAddress: "0x00000000000000000000000000000000000000e" + strconv.Itoa(n)}
+		_, err := d.Admin.NewInsert().Model(&va).On("conflict (app_id, customer_id, venue) do update set updated_at = now()").Returning("*").Exec(ctx)
+		require.NoError(t, err)
+		_, err = d.Admin.NewRaw(`insert into venue_fill (app_id, external_ref, venue_account_id, customer_id, venue, symbol, size, price, notional, filled_at)
+			values (?, ?, ?, ?, 'hyperliquid', 'ETH', 1, 1, ?, ?)`, app.AppID, uuid.NewString(), va.ID, c.ID, notional, at).Exec(ctx)
+		require.NoError(t, err)
+	}
+	fill(first, 1, monday.Add(2*time.Hour), 1_000_000)
+	fill(first, 1, monday.Add(3*time.Hour), 1_000_000)
+	fill(first, 1, monday.AddDate(0, 0, 15), 2_000_000)
+	fill(later, 2, monday.AddDate(0, 0, 9), 5_000_000)
+
+	got, err := statements.Cohorts(ctx, app.AppID, monday.AddDate(0, 0, 3), monday.AddDate(0, 0, 21), "week")
+	require.NoError(t, err)
+	require.Equal(t, monday, got.From, "the window starts at the week holding from")
+	require.Len(t, got.Cohorts, 3)
+	require.Equal(t, 2, got.Cohorts[0].Customers)
+	require.Equal(t, 1, got.Cohorts[0].Traders)
+	require.Equal(t, "4000000", got.Cohorts[0].Volume.String())
+	require.Equal(t, []int{1, 0, 1}, got.Cohorts[0].Active)
+	require.Equal(t, []int{1, 0}, got.Cohorts[1].Active)
+	require.Equal(t, 0, got.Cohorts[2].Customers)
+	require.Equal(t, []int{0}, got.Cohorts[2].Active)
+
+	months, err := statements.Cohorts(ctx, app.AppID, monday, monday.AddDate(0, 0, 21), "month")
+	require.NoError(t, err)
+	require.Len(t, months.Cohorts, 1)
+	require.Equal(t, "2026-11-01", months.Cohorts[0].Start)
+	require.Equal(t, 3, months.Cohorts[0].Customers)
+	require.Equal(t, 2, months.Cohorts[0].Traders)
+	require.Equal(t, []int{2}, months.Cohorts[0].Active)
 }

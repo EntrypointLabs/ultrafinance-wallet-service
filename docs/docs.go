@@ -3653,6 +3653,78 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/apps/{app_id}/cohorts": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. The business's customers who signed up from the start of the UTC week (from Monday) or month holding from up to to, grouped by that week or month, oldest first, every period present. Each cohort gives how many signed up, how many traded since, the USDC they traded in base units, and in active how many traded in each period from the signup period (index 0) up to to. Trades are the fills and Solana swaps settlement recorded; fills settled before fills recorded what they traded are not counted. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Signup cohorts of a business (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start of the window, RFC 3339, inclusive",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End of the window, RFC 3339, exclusive",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "week (default) or month",
+                        "name": "period",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/staffledger.cohortsReply"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing or invalid from, to or period",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/apps/{app_id}/customer-figures": {
             "get": {
                 "security": [
@@ -4083,6 +4155,72 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/apps/{app_id}/liquidations": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. The business's customers' Hyperliquid and Phoenix positions the venue closed by force from from up to to, as settlement recorded them from the liquidated fills. The fills a venue made at one moment for one account and market count as one liquidation. Gives the count and the long and short notional in USDC base units in total, per venue, per market (the biggest ten), per UTC day that had any, and the latest twenty with the customer, side, size, average price and time. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Liquidations of a business (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start of the window, RFC 3339, inclusive",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End of the window, RFC 3339, exclusive",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/staffledger.liquidationsReply"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing or invalid from or to",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/apps/{app_id}/networks": {
             "get": {
                 "security": [
@@ -4112,6 +4250,72 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/staffledger.networksReply"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/open-interest": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. The business's customers' open Hyperliquid and Phoenix positions as the open interest worker last read them: now is the latest reading of each venue added up, venues the latest reading per venue and when it was taken, markets the biggest ten markets of those readings, and days every UTC day from from up to to that was read, each with its last reading that day in total and per venue. long and short are notional in USDC base units. A day with no reading is left out. The window is at most 400 days. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Open interest of a business (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start of the window, RFC 3339, inclusive",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End of the window, RFC 3339, exclusive",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/staffledger.openInterestReply"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing or invalid from or to",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
                         }
                     },
                     "403": {
@@ -9304,6 +9508,49 @@ const docTemplate = `{
                 }
             }
         },
+        "staffledger.cohortView": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "customers": {
+                    "type": "integer"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "traders": {
+                    "type": "integer"
+                },
+                "volume": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.cohortsReply": {
+            "type": "object",
+            "properties": {
+                "cohorts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.cohortView"
+                    }
+                },
+                "from": {
+                    "type": "string"
+                },
+                "period": {
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
+                }
+            }
+        },
         "staffledger.dayActivityView": {
             "type": "object",
             "properties": {
@@ -9350,6 +9597,218 @@ const docTemplate = `{
                 }
             }
         },
+        "staffledger.interestDayView": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "positions": {
+                    "type": "integer"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.interestVenueView"
+                    }
+                }
+            }
+        },
+        "staffledger.interestFigures": {
+            "type": "object",
+            "properties": {
+                "long": {
+                    "type": "string"
+                },
+                "positions": {
+                    "type": "integer"
+                },
+                "short": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.interestMarketView": {
+            "type": "object",
+            "properties": {
+                "long": {
+                    "type": "string"
+                },
+                "positions": {
+                    "type": "integer"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.interestVenueView": {
+            "type": "object",
+            "properties": {
+                "long": {
+                    "type": "string"
+                },
+                "positions": {
+                    "type": "integer"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "taken_at": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.liquidationDayView": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "date": {
+                    "type": "string"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.liquidationFigures": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.liquidationMarketView": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.liquidationVenueView": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.liquidationView": {
+            "type": "object",
+            "properties": {
+                "customer_id": {
+                    "type": "string"
+                },
+                "liquidated_at": {
+                    "type": "string"
+                },
+                "notional": {
+                    "type": "string"
+                },
+                "price": {
+                    "type": "string"
+                },
+                "side": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.liquidationsReply": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.liquidationDayView"
+                    }
+                },
+                "from": {
+                    "type": "string"
+                },
+                "markets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.liquidationMarketView"
+                    }
+                },
+                "recent": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.liquidationView"
+                    }
+                },
+                "to": {
+                    "type": "string"
+                },
+                "total": {
+                    "$ref": "#/definitions/staffledger.liquidationFigures"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.liquidationVenueView"
+                    }
+                }
+            }
+        },
         "staffledger.networkView": {
             "type": "object",
             "properties": {
@@ -9374,6 +9833,41 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/staffledger.networkView"
+                    }
+                }
+            }
+        },
+        "staffledger.openInterestReply": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string"
+                },
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.interestDayView"
+                    }
+                },
+                "from": {
+                    "type": "string"
+                },
+                "markets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.interestMarketView"
+                    }
+                },
+                "now": {
+                    "$ref": "#/definitions/staffledger.interestFigures"
+                },
+                "to": {
+                    "type": "string"
+                },
+                "venues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.interestVenueView"
                     }
                 }
             }
