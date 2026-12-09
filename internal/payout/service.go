@@ -326,6 +326,22 @@ func checkAsset(ctx context.Context, db bun.IDB, dest model.PayoutDestination, a
 	return nil
 }
 
+// AssetFor returns the asset a payout to the destination is made in when none is named: USDC on a USDC destination's chain.
+func (s *Service) AssetFor(ctx context.Context, appID int, destinationID uuid.UUID) (int, error) {
+	dest, err := getDestination(ctx, s.db, appID, destinationID)
+	if err != nil {
+		return 0, err
+	}
+	if dest.Kind != kindUSDC || dest.ChainID == nil {
+		return 0, httperror.Unprocessable("asset_id is required for a bank payout")
+	}
+	asset, err := store.USDC(ctx, s.db, *dest.ChainID)
+	if err != nil {
+		return 0, httperror.Unprocessable("USDC is not available on the destination's chain").Wrap(err)
+	}
+	return asset.ID, nil
+}
+
 // Payout returns one of the app's payouts.
 func (s *Service) Payout(ctx context.Context, appID int, id uuid.UUID) (model.Payout, error) {
 	return getPayout(ctx, s.db, appID, id)

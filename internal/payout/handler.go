@@ -1,7 +1,7 @@
 // HTTP handlers for payout destinations and payouts. API keys list destinations and make payouts under /v1 but may not
-// add or remove destinations (403 destination_console_only); vendoring does that for the console under
-// /internal/v1/apps/{app_id}, and staff list, read and cancel payouts through /admin/v1. Writes answer 201 when new,
-// else 200.
+// add or remove destinations (403 destination_console_only); vendoring does that, and makes payouts, for the console
+// under /internal/v1/apps/{app_id}, and staff list, read and cancel payouts through /admin/v1. Writes answer 201
+// when new, else 200.
 
 package payout
 
@@ -62,6 +62,7 @@ func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.M
 		}
 		r.Internal.POST("/apps/:app_id/payout-destinations", append(serviceWrites, h.serviceCreateDestination)...)
 		r.Internal.DELETE("/apps/:app_id/payout-destinations/:id", append(serviceWrites, h.serviceRemoveDestination)...)
+		r.Internal.POST("/apps/:app_id/payouts", append(serviceWrites, h.serviceCreatePayout)...)
 		r.Internal.GET("/apps/:app_id/payout-approval-policy", httpapi.RequireVendoringApp(d), h.servicePolicy)
 		r.Internal.PUT("/apps/:app_id/payout-approval-policy", append(serviceWrites, h.serviceSavePolicy)...)
 		r.Internal.POST("/apps/:app_id/payouts/:id/approve", append(serviceWrites, h.serviceApprove)...)
@@ -442,6 +443,51 @@ func (h *Handler) createPayout(c *gin.Context) {
 		h.deps.Fail(c, err)
 		return
 	}
+	h.makePayout(c, who, req)
+}
+
+// serviceCreatePayout handles POST /internal/v1/apps/{app_id}/payouts.
+// @Summary Create a payout (service)
+// @Description For the vendoring console. Makes a payout for the console user in requested_by exactly as POST /v1/payouts does, in USDC on a USDC destination's chain when asset_id is left out: the destination must be active, the amount and fee are held at once, the business's approval policy can hold it for its people's approval (the requester cannot approve their own), and a reserve payout waits for the signers. The same Idempotency-Key returns the same payout. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+// @Tags internal
+// @Accept json
+// @Produce json
+// @Security ServiceAuth
+// @Param app_id path int true "Business id"
+// @Param Idempotency-Key header string true "Unique key that makes the request safe to retry"
+// @Param body body servicePayoutRequest true "Destination, source, asset, amount and the console user who asked for it"
+// @Success 201 {object} PayoutView
+// @Success 200 {object} PayoutView "Replay of an earlier request"
+// @Failure 400 {object} httperror.Response "Missing Idempotency-Key or invalid body"
+// @Failure 402 {object} httperror.Response "Treasury or fee revenue too small"
+// @Failure 403 {object} httperror.Response "Token is not the vendoring service's or lacks wallet:write"
+// @Failure 404 {object} httperror.Response "No such business or destination"
+// @Failure 409 {object} httperror.Response "Conflicts with the current state"
+// @Failure 422 {object} httperror.Response "Not allowed in the current state, or requested_by is not a console user"
+// @Router /internal/v1/apps/{app_id}/payouts [post]
+func (h *Handler) serviceCreatePayout(c *gin.Context) {
+	who, err := h.caller(c)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	var req servicePayoutRequest
+	if err := httpapi.Bind(c, &req); err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	who.RequestedBy = req.RequestedBy
+	if req.AssetID == 0 {
+		if req.AssetID, err = h.svc.AssetFor(c.Request.Context(), who.AppID, req.DestinationID); err != nil {
+			h.deps.Fail(c, err)
+			return
+		}
+	}
+	h.makePayout(c, who, payoutRequest{DestinationID: req.DestinationID, Source: req.Source, AssetID: req.AssetID, Amount: req.Amount})
+}
+
+// makePayout makes the payout under the request's Idempotency-Key and replies 201 when new, else 200.
+func (h *Handler) makePayout(c *gin.Context, who Caller, req payoutRequest) {
 	row, created, err := h.svc.Create(c.Request.Context(), who, c.GetHeader(idempotencyHeader), req)
 	if err != nil {
 		h.deps.Fail(c, err)

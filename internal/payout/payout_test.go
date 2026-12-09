@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -893,6 +894,56 @@ func TestPayoutRoutesNeedSecretKeyAndScope(t *testing.T) {
 			require.Equal(t, CodeDestinationConsoleOnly, e.Error.Code, route)
 		}
 	}
+}
+
+// TestConsolePayout checks the service route makes a payout for the console user named in requested_by through the same path as an API key, replays one key, needs requested_by and is held for approval like any other.
+func TestConsolePayout(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	dest := usdcDestination(t, f)
+	policy(t, f, 1)
+	asker := consoleUser(t, f.d.Admin)
+	caller := func(*gin.Context) (Caller, error) {
+		return Caller{AppID: f.app.AppID, ActorType: audit.ActorSystem, ActorID: "vendoring-service"}, nil
+	}
+	h := &Handler{svc: f.svc, caller: caller, deps: httpapi.Deps{Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/payouts", h.serviceCreatePayout)
+	send := func(key, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payouts", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(idempotencyHeader, key)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	body := `{"destination_id":"` + dest.ID.String() + `","source":"treasury","amount":"1000","requested_by":"` + asker.ID.String() + `"}`
+
+	first := send("console-1", body)
+	require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+	var made PayoutView
+	require.NoError(t, json.Unmarshal(first.Body.Bytes(), &made))
+	require.EqualValues(t, 1, made.ApprovalsRequired)
+	again := send("console-1", body)
+	require.Equal(t, http.StatusOK, again.Code, again.Body.String())
+	require.JSONEq(t, first.Body.String(), again.Body.String())
+	require.Equal(t, 1, count(t, f, "payout", "idempotency_key = 'console-1'"))
+
+	row, err := f.svc.Payout(ctx, f.app.AppID, made.ID)
+	require.NoError(t, err)
+	require.Equal(t, asker.ID, row.RequestedBy)
+	require.Equal(t, f.assets.USDCBase, row.AssetID, "a USDC destination is paid in USDC on its chain")
+	_, err = f.svc.Approve(ctx, f.app.AppID, made.ID, asker.ID)
+	require.ErrorIs(t, err, errOwnRequest)
+
+	require.Equal(t, http.StatusBadRequest, send("console-2", `{"destination_id":"`+dest.ID.String()+`","source":"treasury","asset_id":1,"amount":"1"}`).Code)
+	require.Equal(t, http.StatusBadRequest, send("", body).Code)
+	bank, _, err := f.svc.CreateDestination(ctx, f.who, destinationRequest{Kind: kindBank, Label: "bank", Provider: f.bank.Name(), ProviderAccountRef: "acct-1"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnprocessableEntity, send("console-3", `{"destination_id":"`+bank.ID.String()+`","source":"treasury","amount":"1","requested_by":"`+asker.ID.String()+`"}`).Code)
+	named := `{"destination_id":"` + dest.ID.String() + `","source":"treasury","asset_id":` + strconv.Itoa(f.assets.USDCBase) + `,"amount":"500","requested_by":"` + asker.ID.String() + `"}`
+	require.Equal(t, http.StatusCreated, send("console-4", named).Code)
 }
 
 // TestApprovals checks an open reserve payout lists its signing progress and a closed one drops off the list.

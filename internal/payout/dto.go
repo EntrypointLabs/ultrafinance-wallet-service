@@ -36,6 +36,15 @@ type payoutRequest struct {
 	Amount        model.Amount `json:"amount"`
 }
 
+// servicePayoutRequest is the body of POST /internal/v1/apps/{app_id}/payouts: the payout and the console user who asked for it; without asset_id a payout to a USDC destination is made in USDC on the destination's chain.
+type servicePayoutRequest struct {
+	DestinationID uuid.UUID    `json:"destination_id" binding:"required"`
+	Source        string       `json:"source" binding:"required,oneof=treasury fee_revenue"`
+	AssetID       int          `json:"asset_id" binding:"omitempty,min=1"`
+	Amount        model.Amount `json:"amount"`
+	RequestedBy   uuid.UUID    `json:"requested_by" binding:"required"`
+}
+
 // DestinationView is a payout destination as the API shows it.
 type DestinationView struct {
 	ID                 uuid.UUID  `json:"id"`
@@ -164,4 +173,18 @@ type rejectRequest struct {
 // approvalsReply lists a business's open payouts and their signing progress.
 type approvalsReply struct {
 	Items []ApprovalView `json:"items"`
+}
+
+// SampleEvents returns a realistic payload for each payout webhook, built the way the real ones are, for console test sends.
+func SampleEvents() map[string]any {
+	now := time.Now().UTC()
+	created := now.Add(-10 * time.Minute)
+	done := model.Payout{
+		ID: uuid.New(), PayoutDestinationID: uuid.New(), Source: "treasury", AssetID: 1, Amount: model.MustAmount("500000000"),
+		Status: statusCompleted, CompletedAt: &now, CreatedAt: created,
+	}
+	failed := done
+	code := failureMovementError
+	failed.ID, failed.Status, failed.CompletedAt, failed.FailureCode = uuid.New(), statusFailed, nil, &code
+	return map[string]any{TopicCompleted: payoutView(done), TopicFailed: payoutView(failed)}
 }
