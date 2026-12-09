@@ -265,6 +265,55 @@ func TestDestinations(t *testing.T) {
 	testdb.LedgerBalanced(t, f.d)
 }
 
+// TestPayoutOnlyToSavedDestinationsAfterWait checks a payout to a destination under 24 hours old, removed or never saved is refused and holds nothing.
+func TestPayoutOnlyToSavedDestinationsAfterWait(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	young, _, err := f.svc.CreateDestination(ctx, f.who, destinationRequest{
+		Kind: kindUSDC, Label: "new wallet", ChainID: testdb.ChainBase, Address: "0x00000000000000000000000000000000000000d4",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "pending", young.Status)
+	require.WithinDuration(t, time.Now().Add(24*time.Hour), young.ActiveFrom, time.Minute, "a new destination waits 24 hours")
+	pay := func(key string, destination uuid.UUID) error {
+		_, _, err := f.svc.Create(ctx, f.who, key, payoutRequest{DestinationID: destination, Source: "treasury", AssetID: f.assets.USDCBase, Amount: model.NewAmount(300)})
+		return err
+	}
+	refused := func(err error) {
+		t.Helper()
+		require.ErrorIs(t, err, ErrDestinationUnusable)
+		var he *httperror.Error
+		require.ErrorAs(t, err, &he)
+		require.Equal(t, http.StatusUnprocessableEntity, he.Status)
+	}
+
+	refused(pay("young", young.ID))
+	_, err = f.d.Admin.ExecContext(ctx,
+		"update payout_destination set created_at = now() - interval '23 hours', active_from = now() + interval '1 hour' where id = ?", young.ID)
+	require.NoError(t, err)
+	refused(pay("young-23h", young.ID))
+	require.ErrorIs(t, pay("never-saved", uuid.New()), store.ErrNotFound)
+	other := testdb.App(t, f.d.Admin)
+	theirs, _, err := f.svc.CreateDestination(ctx, Caller{AppID: other.AppID, ActorType: "api_key", ActorID: "key-2", RequestedBy: f.who.RequestedBy}, destinationRequest{
+		Kind: kindUSDC, Label: "theirs", ChainID: testdb.ChainBase, Address: "0x00000000000000000000000000000000000000e5",
+	})
+	require.NoError(t, err)
+	ripen(t, f, theirs.ID)
+	require.ErrorIs(t, pay("another-business", theirs.ID), store.ErrNotFound, "another business's destination is not ours")
+	require.Zero(t, count(t, f, "payout", "true"))
+	require.EqualValues(t, 10_000, treasury(t, f), "a refused payout holds nothing")
+
+	ripen(t, f, young.ID)
+	require.NoError(t, pay("ripe", young.ID))
+	removedDest := usdcDestination(t, f)
+	_, err = f.svc.RemoveDestination(ctx, f.who, removedDest.ID)
+	require.NoError(t, err)
+	refused(pay("removed", removedDest.ID))
+	require.Equal(t, 1, count(t, f, "payout", "true"))
+	require.EqualValues(t, 9_700-heldFee, treasury(t, f))
+	testdb.LedgerBalanced(t, f.d)
+}
+
 // TestTillPayout checks the hold, key replay and overdraft refusal, then a till payout completing exactly once.
 func TestTillPayout(t *testing.T) {
 	f := setup(t)
