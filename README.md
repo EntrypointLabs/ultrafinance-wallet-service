@@ -34,6 +34,8 @@ Every route, business, admin and internal, carries swag annotations; `SWAG_DIRS`
 
 Base, Solana and HyperCore tills follow the same rules. Each has a float rule per asset: below `low_water` the float worker refills it up to `target`; above the optional `high_water` it sends the surplus back down to `target`, at most `max_per_transfer` at a time (a Base or Solana till straight to its 2-of-3 reserve, the HyperCore till to the Base till, whose own ceiling sends it on). Before every till signature, on all three chains, the signing gate runs with the till's cap lock held and checks `max_per_transfer` and the rolling 24-hour `max_per_day`, counting plain transfers, CCTP burns and HyperCore withdrawals together, as well as signing pauses, wallet status and open reconciliation mismatches.
 
+Until a chain has its active till and that till's Privy allowlist, `POST /v1/customers/{id}/allocations` and `/deallocations` answer `503 not_configured` with a plain message. Nothing is stored for the `Idempotency-Key`, so the same request succeeds once setup is finished.
+
 Privy cannot back every rule up. On Base it pins burns to our tills and caps them per day; on HyperCore it pins recipients but cannot cap amounts, which are decimal strings; on Solana it can only allow or refuse Circle's whole CCTP program. So `AddressSigner` checks each till transaction itself right before Privy signs, on all three chains:
 
 - **Base (EVM)**: no ETH ever leaves; the call must be a USDC transfer to its movement's destination, a CCTP burn to the movement's destination till, the approval of Circle's TokenMessenger, receiving a CCTP mint, a pull from the reserve into the till itself, or a 0 ETH, no-data send to itself that fills a stuck nonce. Anything else is refused before Privy is called.
@@ -195,6 +197,24 @@ The vendoring service keeps each business's referral rules, codes and links; `in
 - **Hold and payment**: rewards stay `pending` for `hold_days`, when the business may cancel them (`POST /v1/referral-rewards/{id}/cancel`). Then, in **auto** mode, the reward is paid like an allocation: one transaction posts `referral_reward` (fee revenue first, then treasury, into the recipient's balance) and queues the transfer to their HyperCore account. A business that cannot cover it leaves the reward `payable`; it waits in `work_backoff` and the business (`referral.reward.unfunded`) and staff (`referral_unfunded`) are told once. A failed transfer gives the money back to the treasury and the reward is paid again under its next attempt. In **business** mode the reward is `released` (`referral.reward.due`) and the business pays it itself, then may call `POST /v1/referral-rewards/{id}/paid`.
 - **Reading**: businesses list rewards at `GET /v1/referral-rewards` (filter by `customer_id`, `referral_id`, `status`), staff at `GET /admin/v1/apps/{app_id}/referral-rewards`. Webhooks: `referral.reward.due`, `.paid`, `.cancelled`, `.unfunded`. Amounts are USDC base units.
 - **Safe to repeat**: `referral_reward` is unique on link, recipient, trigger and source, so an event is rewarded once however many replicas accrue; payment is keyed by reward and attempt. The runtime role may only change a reward's status columns, a trigger refuses reopening a cancelled or paid reward or changing what it is for, and rows are never deleted. Both workers run every `REFERRAL_EVERY` (default 30s).
+
+## Refused trade signatures
+
+The two signing routes (`.../hyperliquid/sign` and `.../solana/sign`) answer a refusal with a stable code and a message written for the caller; routing passes both on unchanged.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| `422` | `trade_refused` | the order is outside the business's trading rules; the message says which |
+| `422` | `order_above_cap` | the order moves more than the business's largest order |
+| `422` | `daily_turnover_exceeded` | the order would take the customer past the business's daily turnover |
+| `422` | `price_outside_band` | the price is too far from the market |
+| `422` | `leverage_above_cap` | the account's leverage must be lowered first |
+| `422` | `builder_missing` | the business charges a trading fee but no builder wallet is active |
+| `422` | `builder_fee_mismatch` | the order's builder fee is not the customer's fee |
+| `423` | `signing_paused` | trading is paused for the business |
+| `423` | `customer_inactive` | the customer is not active |
+| `423` | `signing_refused` | the wallet has an open reconciliation mismatch |
+| `503` | `market_data_unavailable`, `prediction_venues_unavailable`, `unavailable` | a check could not be made; nothing was signed, retry |
 
 ## Business trading fees
 

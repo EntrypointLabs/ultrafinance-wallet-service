@@ -6,6 +6,7 @@ package allocation
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math/big"
@@ -205,18 +206,21 @@ func (s *Service) Deallocate(ctx context.Context, r Request) (model.Movement, bo
 	return m, created, err
 }
 
-// fundingLeg gets the customer ready for the request's venue and returns where its funding goes.
+// fundingLeg checks the venue's chain has a till, gets the customer ready for the request's venue and returns where its funding goes.
 func (s *Service) fundingLeg(ctx context.Context, r Request) (venueLeg, error) {
 	if r.venue() == venueHyperliquid {
-		ready, err := s.prov.EnsureCustomerReady(ctx, r.AppID, r.CustomerID)
+		ta, err := s.tillAsset(ctx, s.opts.HyperCoreChain)
 		if err != nil {
 			return venueLeg{}, err
 		}
-		ta, err := s.tillAsset(ctx, s.opts.HyperCoreChain)
+		ready, err := s.prov.EnsureCustomerReady(ctx, r.AppID, r.CustomerID)
 		return venueLeg{va: ready.VenueAccount, ta: ta, route: movement.RouteHyperCoreAction}, err
 	}
 	if s.opts.Solana == nil {
 		return venueLeg{}, errors.Join(httperror.Unprocessable("Solana venues are not available yet"), ErrNoSolana)
+	}
+	if _, err := s.tillAsset(ctx, s.opts.SolanaChain); err != nil {
+		return venueLeg{}, err
 	}
 	if _, err := s.opts.Solana.EnsureCustomerSolana(ctx, r.AppID, r.CustomerID, r.venue()); err != nil {
 		return venueLeg{}, err
@@ -377,14 +381,17 @@ func (s *Service) short(ctx context.Context, appID int, cause error) error {
 	return httperror.New(402, httpapi.CodeInsufficientFunds, "treasury balance is "+balance.String()+", too small for this allocation and its fees").Wrap(cause)
 }
 
-// tillAsset returns the active till on a chain and the USDC asset there.
+// tillAsset returns the active till on a chain and the USDC asset there, or a 503 not_configured error when the chain has no active till yet.
 func (s *Service) tillAsset(ctx context.Context, chain string) (tillAsset, error) {
 	var out tillAsset
 	err := s.db.NewSelect().Model(&out.till).
 		Where("role = ?", roleTill).Where("chain_id = ?", chain).Where("status = 'active'").
 		Order("id").Limit(1).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tillAsset{}, httpapi.NotConfigured(ErrNoTill)
+	}
 	if err != nil {
-		return tillAsset{}, errors.Join(ErrNoTill, err)
+		return tillAsset{}, fmt.Errorf("allocation: read the till on %s: %w", chain, err)
 	}
 	err = s.db.NewSelect().Model(&out.asset).
 		Where("chain_id = ?", chain).Where("unit = ?", unitUSDC).Where("status = 'active'").

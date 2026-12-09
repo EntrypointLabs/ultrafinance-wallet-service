@@ -60,6 +60,7 @@ func Module(svc *Service, caller movement.CallerFunc, idempotent gin.HandlerFunc
 // @Failure  402 {object} httperror.Response "Treasury too small"
 // @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write"
 // @Security APIKeyAuth
+// @Failure  503 {object} httperror.Response "The platform wallets for this chain are not set up yet (code not_configured); nothing was stored, so the same request succeeds once they are"
 // @Router   /v1/customers/{id}/allocations [post]
 func (h handler) allocate(c *gin.Context) {
 	h.write(c, h.svc.Allocate)
@@ -80,6 +81,7 @@ func (h handler) allocate(c *gin.Context) {
 // @Failure  403 {object} httperror.Response "Key is not a secret key, is a test key (test_key_read_only) or lacks allocations:write"
 // @Failure  422 {object} httperror.Response "Not withdrawable or not allocated"
 // @Security APIKeyAuth
+// @Failure  503 {object} httperror.Response "The platform wallets for this chain are not set up yet (code not_configured); nothing was stored, so the same request succeeds once they are"
 // @Router   /v1/customers/{id}/deallocations [post]
 func (h handler) deallocate(c *gin.Context) {
 	h.write(c, h.svc.Deallocate)

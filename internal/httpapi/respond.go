@@ -28,12 +28,18 @@ const (
 	MaxLimit     = 200
 )
 
-// These are the error codes sent when the ledger refuses a posting.
+// These are the error codes sent when the ledger refuses a posting, and when a write needs platform setup that is not finished.
 const (
 	CodeInsufficientFunds = "insufficient_funds"
 	CodeAccountFrozen     = "account_frozen"
 	CodeFeeUnavailable    = "fee_estimate_unavailable"
+	CodeNotConfigured     = "not_configured"
 )
+
+// NotConfigured builds the 503 a write answers while the platform wallets it needs are not set up; nothing is stored for the retry key, so the same request succeeds once setup is finished.
+func NotConfigured(cause error) *httperror.Error {
+	return httperror.Unavailable(CodeNotConfigured, "moving money is not available yet: the platform wallets for this chain are not set up").Wrap(cause)
+}
 
 // List is the reply shape for every paged list: the items and the cursor for the next page, if any.
 type List[T any] struct {

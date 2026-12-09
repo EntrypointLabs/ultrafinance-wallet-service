@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/pkg/privy"
 )
 
@@ -40,7 +41,7 @@ func NewPrivySolanaTillAllowlist(sets ConditionSets, conditionSetID string) *Pri
 // AllowRecipient adds the address to the condition set, treating an address Privy already holds as done.
 func (a *PrivyTillAllowlist) AllowRecipient(ctx context.Context, idempotencyKey, address string) error {
 	if a.conditionSetID == "" {
-		return errNoConditionSet
+		return httpapi.NotConfigured(errNoConditionSet)
 	}
 	item := privy.ConditionSetItemInput{Value: normalize(a.family, address), Name: idempotencyKey}
 	_, err := a.sets.AddConditionSetItems(ctx, a.conditionSetID, []privy.ConditionSetItemInput{item})

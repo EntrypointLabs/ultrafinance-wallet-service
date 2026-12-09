@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/providercall"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
@@ -257,7 +258,7 @@ func (s *Service) venueAccount(ctx context.Context, appID int, customerID uuid.U
 // allowOnTill adds a value for the customer's wallet to a till's allowlist once, keyed by prefix and value.
 func (s *Service) allowOnTill(ctx context.Context, appID int, wallet model.CustomerWallet, allow TillAllowlist, prefix, value string) error {
 	if allow == nil {
-		return errNoConditionSet
+		return httpapi.NotConfigured(errNoConditionSet)
 	}
 	key := prefix + value
 	_, err := run(ctx, s.db, step{

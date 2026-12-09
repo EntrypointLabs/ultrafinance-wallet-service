@@ -3370,13 +3370,13 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "Not a trading action, a bad nonce, or outside the business's trading rules (code trade_refused); code leverage_above_cap with X-Leverage-Asset and X-Leverage-Cap when the account's leverage must be lowered first; code builder_fee_mismatch with X-Builder-Address and X-Builder-Fee (both absent when the order must carry no builder) when the order's builder fee is not the customer's",
+                        "description": "Not a trading action, a bad nonce, or outside the business's trading rules (code trade_refused, or order_above_cap, daily_turnover_exceeded or price_outside_band for those limits); code leverage_above_cap with X-Leverage-Asset and X-Leverage-Cap when the account's leverage must be lowered first; code builder_fee_mismatch with X-Builder-Address and X-Builder-Fee (both absent when the order must carry no builder) when the order's builder fee is not the customer's",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
                     },
                     "423": {
-                        "description": "Business paused, customer not active, or the account has an open reconciliation mismatch",
+                        "description": "Business paused (code signing_paused), customer not active (code customer_inactive), or the account has an open reconciliation mismatch (code signing_refused)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -3477,7 +3477,7 @@ const docTemplate = `{
                         }
                     },
                     "423": {
-                        "description": "Business paused, customer not active, or the account has an open reconciliation mismatch",
+                        "description": "Business paused (code signing_paused), customer not active (code customer_inactive), or the account has an open reconciliation mismatch (code signing_refused)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4707,6 +4707,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
+                    },
+                    "503": {
+                        "description": "The platform wallets for this chain are not set up yet (code not_configured); nothing was stored, so the same request succeeds once they are",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
                     }
                 }
             }
@@ -4809,6 +4815,12 @@ const docTemplate = `{
                     },
                     "422": {
                         "description": "Not withdrawable or not allocated",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The platform wallets for this chain are not set up yet (code not_configured); nothing was stored, so the same request succeeds once they are",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }

@@ -24,6 +24,7 @@ import (
 	kitkey "github.com/EntrypointLabs/ultrafinance-kit/apikey"
 	"github.com/EntrypointLabs/ultrafinance-kit/audit"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
+	"github.com/EntrypointLabs/ultrafinance-kit/middleware"
 	"github.com/EntrypointLabs/ultrafinance-routing-service/pkg/venue"
 	sol "github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/system"
@@ -581,6 +582,43 @@ func TestRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Contains(t, w.Body.String(), `"allocated":"2000000"`)
 	require.Equal(t, http.StatusNotFound, send(http.MethodGet, "/v1/customers/"+uuid.NewString()+"/balance", "", "").Code)
+	testdb.LedgerBalanced(t, e.d)
+}
+
+// TestNoTillAnswers503ThenReplays checks a write with no active till answers 503 not_configured with a plain message, stores nothing for the key, and the same key succeeds once the till is active.
+func TestNoTillAnswers503ThenReplays(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, 100*usdc)
+	_, err := e.d.Admin.NewUpdate().Table("platform_wallet").Set("status = 'paused'").Set("paused_reason = 'test'").Where("chain_id = ?", testdb.ChainHyperCore).Exec(ctx)
+	require.NoError(t, err)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	deps := httpapi.Deps{DB: e.d.App, Log: zap.NewNop(), Errors: httpapi.NewErrorMapper()}
+	caller := func(*gin.Context) (movement.Caller, error) {
+		return movement.Caller{AppID: e.app.AppID, Actor: audit.Actor{Type: audit.ActorAPIKey, ID: "k"}}, nil
+	}
+	key := kitkey.Row{AppID: e.app.AppID, Kind: kitkey.KindSecret, KeyID: "uf_sk_live_abcdefghijklmnop", Scopes: []string{kitkey.ScopeAllocationsWrite}}
+	allocation.Module(e.svc, caller, middleware.Idempotency(time.Hour))(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key}))})
+	send := func(action string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/customers/"+e.customer.ID.String()+action, strings.NewReader(`{"amount":"2000000"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "setup"+action)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	for _, action := range []string{"/allocations", "/deallocations"} {
+		w := send(action)
+		require.Equal(t, http.StatusServiceUnavailable, w.Code, action)
+		require.Contains(t, w.Body.String(), `"code":"`+httpapi.CodeNotConfigured+`"`, action)
+		require.Contains(t, w.Body.String(), "platform wallets for this chain are not set up", action)
+		require.NotContains(t, w.Body.String(), "till", action)
+	}
+	_, err = e.d.Admin.NewUpdate().Table("platform_wallet").Set("status = 'active'").Set("paused_reason = null").Where("chain_id = ?", testdb.ChainHyperCore).Exec(ctx)
+	require.NoError(t, err)
+	w := send("/allocations")
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	require.Empty(t, w.Header().Get(middleware.IdempotencyReplayedHeader))
 	testdb.LedgerBalanced(t, e.d)
 }
 

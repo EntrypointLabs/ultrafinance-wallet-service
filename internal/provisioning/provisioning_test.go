@@ -368,7 +368,12 @@ func TestPrivyTillAllowlist(t *testing.T) {
 	require.NoError(t, allow.AllowRecipient(ctx, "k1", "0xabcd000000000000000000000000000000000001"))
 	sets.err = &privy.APIError{StatusCode: http.StatusBadRequest}
 	require.Error(t, allow.AllowRecipient(ctx, "k2", "0xabcd000000000000000000000000000000000002"))
-	require.ErrorIs(t, NewPrivyTillAllowlist(sets, "").AllowRecipient(ctx, "k3", "0x01"), errNoConditionSet)
+	unset := NewPrivyTillAllowlist(sets, "").AllowRecipient(ctx, "k3", "0x01")
+	require.ErrorIs(t, unset, errNoConditionSet)
+	answer := httpapi.NewErrorMapper().Map(unset)
+	require.Equal(t, http.StatusServiceUnavailable, answer.Status)
+	require.Equal(t, httpapi.CodeNotConfigured, answer.Code)
+	require.True(t, answer.Public)
 	sets.err = nil
 	ata := "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
 	require.NoError(t, NewPrivySolanaTillAllowlist(sets, "cs_sol").AllowRecipient(ctx, "k4", ata))
