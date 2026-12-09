@@ -30,6 +30,7 @@ const (
 	HeaderLeverageAsset  = "X-Leverage-Asset"
 	HeaderLeverageCap    = "X-Leverage-Cap"
 	CodeBuilderFee       = "builder_fee_mismatch"
+	CodeBuilderMissing   = "builder_missing"
 	HeaderBuilderAddress = "X-Builder-Address"
 	HeaderBuilderFee     = "X-Builder-Fee"
 )
@@ -193,6 +194,8 @@ func tradeError(err error) error {
 		return httperror.Unprocessable(err.Error()).Wrap(err)
 	case errors.Is(err, ErrBuilderFee):
 		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderFee, err.Error()).Wrap(err)
+	case errors.Is(err, ErrBuilderMissing):
+		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderMissing, ErrBuilderMissing.Error()).Wrap(err)
 	case errors.As(err, new(LeverageAboveCapError)):
 		return httperror.New(http.StatusUnprocessableEntity, CodeLeverageAboveCap, err.Error()).Wrap(err)
 	case errors.Is(err, ErrTradeRefused):

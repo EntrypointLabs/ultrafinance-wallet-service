@@ -1783,11 +1783,24 @@ func TestBuilderFee(t *testing.T) {
 
 	f.setFee(app, 1, 50, 0)
 	require.ErrorIs(t, CheckBuilderReady(ctx, f.d.App.DB, time.Now()), ErrBuilderMissing, "a fee with no builder wallet must not go unnoticed")
+	err := sign(packTrade(t, "order", 3))
+	require.ErrorIs(t, err, ErrBuilderMissing, "a fee with no builder wallet refuses this business's orders instead of dropping the fee")
+	var he *httperror.Error
+	require.ErrorAs(t, tradeError(err), &he)
+	require.Equal(t, http.StatusUnprocessableEntity, he.Status)
+	require.Equal(t, CodeBuilderMissing, he.Code)
+	require.Equal(t, 1, f.records("customer_id = ? and outcome = 'refused' and reason_code = 'builder_missing'", customer.ID))
+	closing := limitOrder(0, false, "103")
+	closing.ReduceOnly = true
+	require.NoError(t, sign(packOrders(t, closing)), "a closing order still goes through, carrying no builder")
+	acc, err := signer.TradingCustomer(ctx, addr)
+	require.NoError(t, err)
+	require.Zero(t, acc.Builder, "the account lookup names no builder, so routing can still build closing orders")
 	builder := f.wallet(RoleBuilder, testdb.ChainHyperCore)
 	require.NoError(t, CheckBuilderReady(ctx, f.d.App.DB, time.Now()))
 	require.NoError(t, sign(packTrade(t, "order", 3)), "until the account approves the builder, orders carry no builder")
 
-	_, err := f.d.Admin.ExecContext(ctx, `insert into builder_approval (app_id, venue_account_id, customer_id, account_address, builder_address, max_fee_tenth_bps, status, nonce, approved_at)
+	_, err = f.d.Admin.ExecContext(ctx, `insert into builder_approval (app_id, venue_account_id, customer_id, account_address, builder_address, max_fee_tenth_bps, status, nonce, approved_at)
 		values (?, ?, ?, ?, ?, 100, 'approved', 1, now())`, app.AppID, va.ID, customer.ID, addr, *builder.Address)
 	require.NoError(t, err)
 	require.ErrorAs(t, sign(packTrade(t, "order", 4)), &mismatch, "once approved, an order without the fee is refused")
@@ -1798,7 +1811,7 @@ func TestBuilderFee(t *testing.T) {
 	require.ErrorIs(t, sign(packBuilderOrder(t, 7, someBuilder, 50)), ErrBuilderFee)
 	require.ErrorIs(t, sign(packBuilderOrder(t, 8, strings.ToUpper(*builder.Address), 50)), hyperliquid.ErrNotTradeAction)
 	require.NoError(t, sign(packTrade(t, "cancel", 9)), "a cancel carries no builder")
-	acc, err := signer.TradingCustomer(ctx, addr)
+	acc, err = signer.TradingCustomer(ctx, addr)
 	require.NoError(t, err)
 	require.Equal(t, BuilderTerms{Address: *builder.Address, Fee: 50}, acc.Builder)
 

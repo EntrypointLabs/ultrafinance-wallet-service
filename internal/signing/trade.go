@@ -123,6 +123,9 @@ func (s *TradeSigner) sign(ctx context.Context, req TradeRequest, in providercal
 	if err == nil {
 		var terms BuilderTerms
 		terms, err = CustomerBuilderTerms(ctx, s.db, req.AppID, req.CustomerID, venue.ID, s.now())
+		if errors.Is(err, ErrBuilderMissing) && m.Turnover == nil {
+			terms, err = BuilderTerms{}, nil
+		}
 		if err == nil {
 			err = s.limits.CheckBuilder(ctx, wallet.Address, action, terms)
 		}
@@ -188,7 +191,7 @@ type TradingAccount struct {
 	Builder    BuilderTerms
 }
 
-// TradingCustomer returns the business and customer whose Hyperliquid account is address, and its builder terms.
+// TradingCustomer returns the business and customer whose Hyperliquid account is address, and its builder terms, empty when a fee has no active builder so closing orders still go through.
 func (s *TradeSigner) TradingCustomer(ctx context.Context, address string) (TradingAccount, error) {
 	var row model.VenueAccount
 	err := s.db.NewSelect().Model(&row).Column("app_id", "id", "customer_id").
@@ -197,6 +200,9 @@ func (s *TradeSigner) TradingCustomer(ctx context.Context, address string) (Trad
 		return TradingAccount{}, ErrNoTradingAccount
 	}
 	terms, err := CustomerBuilderTerms(ctx, s.db, row.AppID, row.CustomerID, row.ID, s.now())
+	if errors.Is(err, ErrBuilderMissing) {
+		err = nil
+	}
 	return TradingAccount{AppID: row.AppID, CustomerID: row.CustomerID, Builder: terms}, err
 }
 

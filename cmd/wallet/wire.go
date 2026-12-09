@@ -260,7 +260,7 @@ func build(ctx context.Context, cfg config.Config, log *zap.Logger, db pools, c 
 	if err != nil {
 		return nil, err
 	}
-	if err := checkBuilder(ctx, cfg, db, log); err != nil {
+	if err := checkBuilder(ctx, db, log); err != nil {
 		return nil, err
 	}
 	a := &app{cfg: cfg, log: log, db: db, c: c, gate: signing.NewGate(nil).RecordTo(signing.NewRecorder(db.app.DB)), evmIDs: ids, alerts: alerts}
@@ -369,16 +369,13 @@ func evmChainIDs(ctx context.Context, db *postgres.DB, c clients) (map[string]*b
 	return ids, nil
 }
 
-// checkBuilder refuses to start on mainnet, and warns elsewhere, when a business charges a trading fee but no builder wallet is active.
-func checkBuilder(ctx context.Context, cfg config.Config, db pools, log *zap.Logger) error {
+// checkBuilder warns at startup when a business charges a trading fee but no builder wallet is active; those businesses' Hyperliquid orders are refused until one is.
+func checkBuilder(ctx context.Context, db pools, log *zap.Logger) error {
 	err := signing.CheckBuilderReady(ctx, db.app.DB, time.Now())
 	if err == nil || !errors.Is(err, signing.ErrBuilderMissing) {
 		return err
 	}
-	if cfg.Deployment.Network == config.NetworkMainnet {
-		return err
-	}
-	log.Warn("trading fees are set but no builder wallet is active; orders carry no fee until one is", zap.Error(err))
+	log.Warn("trading fees are set but no builder wallet is active; those businesses' Hyperliquid orders are refused until one is", zap.Error(err))
 	return nil
 }
 

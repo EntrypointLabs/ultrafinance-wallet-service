@@ -87,6 +87,7 @@ var refusals = []struct {
 	{ErrTillDestinationChain, "till_destination_chain"},
 	{ErrCustomerSignature, "customer_signature"},
 	{ErrBuilderFee, "builder_fee_mismatch"},
+	{ErrBuilderMissing, "builder_missing"},
 	{ErrBuilderAction, "builder_action"},
 	{ErrSolanaTillInstruction, "solana_till_instruction"},
 	{ErrSolanaTxRefused, "solana_tx_refused"},

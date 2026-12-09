@@ -28,7 +28,7 @@ var ErrBuilderFee = errors.New("signing: the order's builder fee is not the cust
 
 var ErrBuilderAction = errors.New("signing: the builder wallet signs only its own fee claim and staff sweeps to our HyperCore till")
 
-var ErrBuilderMissing = errors.New("signing: a business charges a trading fee but no builder wallet is active")
+var ErrBuilderMissing = errors.New("signing: this business charges a trading fee but no builder wallet is active to collect it, so its opening Hyperliquid orders are refused until one is active or the fee is 0; closing orders still go through")
 
 // BuilderTerms is the builder and fee a customer's orders carry now; a zero Fee means orders carry no builder.
 type BuilderTerms struct {
@@ -164,16 +164,18 @@ func builderApproved(ctx context.Context, db bun.IDB, appID int, venueAccountID 
 	return n > 0, nil
 }
 
-// CustomerBuilderTerms returns the builder and fee a customer's orders must carry now: none until the account approved
-// the builder for the fee, or when there is no fee or no active builder.
+// CustomerBuilderTerms returns the builder and fee a customer's orders must carry now, none without a fee or approval, and ErrBuilderMissing for a fee with no active builder.
 func CustomerBuilderTerms(ctx context.Context, db bun.IDB, appID int, customerID, venueAccountID uuid.UUID, now time.Time) (BuilderTerms, error) {
-	builder, err := ActiveBuilder(ctx, db)
-	if err != nil || builder == "" {
-		return BuilderTerms{}, err
-	}
 	fee, err := EffectiveFee(ctx, db, appID, customerID, now)
 	if err != nil || fee == 0 {
 		return BuilderTerms{}, err
+	}
+	builder, err := ActiveBuilder(ctx, db)
+	if err != nil {
+		return BuilderTerms{}, err
+	}
+	if builder == "" {
+		return BuilderTerms{}, ErrBuilderMissing
 	}
 	ok, err := builderApproved(ctx, db, appID, venueAccountID, builder, fee)
 	if err != nil || !ok {
@@ -235,7 +237,7 @@ func checkOrderBuilder(action hyperliquid.TradeAction, want BuilderTerms) error 
 	return BuilderFeeMismatchError{Want: want}
 }
 
-// CheckBuilderReady refuses to run when some business charges a trading fee in force but no builder wallet is active.
+// CheckBuilderReady returns ErrBuilderMissing, with how many businesses it affects, when some business charges a trading fee in force but no builder wallet is active.
 func CheckBuilderReady(ctx context.Context, db bun.IDB, now time.Time) error {
 	builder, err := ActiveBuilder(ctx, db)
 	if err != nil || builder != "" {
