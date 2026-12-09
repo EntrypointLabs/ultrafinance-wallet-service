@@ -418,6 +418,56 @@ func TestRunByID(t *testing.T) {
 	require.Equal(t, "phoenix: status 500", skips[0].Reason)
 }
 
+// TestRunAndPeriodLists checks staff list reconciliation runs and accounting periods newest first, filtered and paged.
+func TestRunAndPeriodLists(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	svc := staffledger.NewService(d.Platform, d.Reconciler.DB, nil, nil)
+	staff := testdb.PlatformUser(t, d.Admin, "admin")
+	actor := audit.Actor{Type: audit.ActorPlatformUser, ID: staff.ID.String()}
+
+	old := model.ReconciliationRun{Scope: "all", Status: "balanced", StartedAt: time.Now().Add(-48 * time.Hour), FinishedAt: ledger.Ptr(time.Now().Add(-47 * time.Hour))}
+	insert(t, d, &old)
+	chain := model.ReconciliationRun{Scope: "chain", ScopeRef: ledger.Ptr(testdb.ChainBase), Status: "mismatch", FinishedAt: ledger.Ptr(time.Now())}
+	insert(t, d, &chain)
+
+	runs, err := svc.Runs(ctx, staffledger.RunFilter{}, store.Page{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, runs, 2)
+	require.Equal(t, chain.ID, runs[0].ID)
+	runs, err = svc.Runs(ctx, staffledger.RunFilter{}, store.Page{Limit: 1, After: chain.ID})
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, old.ID, runs[0].ID)
+	runs, err = svc.Runs(ctx, staffledger.RunFilter{Status: "mismatch", Scope: "chain"}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	since := time.Now().Add(-time.Hour)
+	runs, err = svc.Runs(ctx, staffledger.RunFilter{Window: httpapi.Window{From: &since}}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, chain.ID, runs[0].ID)
+
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var ids []int
+	for i := range 3 {
+		p, _, err := svc.OpenPeriod(ctx, actor, start.AddDate(0, i, 0), start.AddDate(0, i+1, 0))
+		require.NoError(t, err)
+		ids = append(ids, p.ID)
+	}
+	periods, err := svc.Periods(ctx, "", 2, 0)
+	require.NoError(t, err)
+	require.Len(t, periods, 3)
+	require.Equal(t, ids[2], periods[0].ID)
+	periods, err = svc.Periods(ctx, "", 2, int64(ids[1]))
+	require.NoError(t, err)
+	require.Len(t, periods, 1)
+	require.Equal(t, ids[0], periods[0].ID)
+	periods, err = svc.Periods(ctx, "closed", 10, 0)
+	require.NoError(t, err)
+	require.Empty(t, periods)
+}
+
 // TestStatements checks the business routes show only the caller's own ledger, paged newest first.
 func TestStatements(t *testing.T) {
 	gin.SetMode(gin.TestMode)

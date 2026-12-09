@@ -55,6 +55,7 @@ type Customer struct {
 	FrozenAt         *time.Time `bun:"frozen_at"`
 	FrozenReasonCode *string    `bun:"frozen_reason_code"`
 	ClosedAt         *time.Time `bun:"closed_at"`
+	Country          *string    `bun:"country"`
 	CreatedAt        time.Time  `bun:"created_at,nullzero,default:now()"`
 	UpdatedAt        time.Time  `bun:"updated_at,nullzero,default:now()"`
 }

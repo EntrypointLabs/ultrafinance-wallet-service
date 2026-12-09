@@ -62,6 +62,54 @@ definitions:
     - amount
     - reason_code
     type: object
+  deposit.ReturnView:
+    properties:
+      completed_at:
+        type: string
+      created_at:
+        type: string
+      failure_code:
+        type: string
+      movement_id:
+        type: string
+      status:
+        type: string
+    type: object
+  deposit.StaffUnattributedView:
+    properties:
+      amount:
+        type: string
+      app_id:
+        type: integer
+      asset_id:
+        type: integer
+      attribution:
+        type: string
+      chain_id:
+        type: string
+      confirmed_at:
+        type: string
+      from_address:
+        type: string
+      id:
+        type: string
+      platform_wallet_id:
+        type: string
+      returns:
+        items:
+          $ref: '#/definitions/deposit.ReturnView'
+        type: array
+      seen_at:
+        type: string
+      status:
+        type: string
+      to_address:
+        type: string
+      token_address:
+        type: string
+      tx_hash:
+        type: string
+    type: object
   deposit.UnattributedView:
     properties:
       amount:
@@ -92,6 +140,15 @@ definitions:
       items:
         items:
           $ref: '#/definitions/builderfee.Sweep'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-deposit_StaffUnattributedView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/deposit.StaffUnattributedView'
         type: array
       next:
         type: string
@@ -128,6 +185,15 @@ definitions:
       items:
         items:
           $ref: '#/definitions/payout.PayoutView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-payout_StaffPayoutView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/payout.StaffPayoutView'
         type: array
       next:
         type: string
@@ -195,11 +261,29 @@ definitions:
       next:
         type: string
     type: object
+  httpapi.List-staffledger_periodView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/staffledger.periodView'
+        type: array
+      next:
+        type: string
+    type: object
   httpapi.List-staffledger_resultView:
     properties:
       items:
         items:
           $ref: '#/definitions/staffledger.resultView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-staffledger_runSummaryView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/staffledger.runSummaryView'
         type: array
       next:
         type: string
@@ -314,6 +398,8 @@ definitions:
         type: string
       id:
         type: string
+      proposal_id:
+        type: string
       proposal_status:
         type: string
       requested_by:
@@ -400,6 +486,51 @@ definitions:
         type: string
       updated_by:
         type: string
+    type: object
+  payout.StaffPayoutView:
+    properties:
+      amount:
+        type: string
+      app_id:
+        type: integer
+      approvals_required:
+        type: integer
+      approved_at:
+        type: string
+      asset_id:
+        type: integer
+      awaiting_approval:
+        type: boolean
+      completed_at:
+        type: string
+      created_at:
+        type: string
+      decisions:
+        items:
+          $ref: '#/definitions/payout.DecisionView'
+        type: array
+      destination_id:
+        type: string
+      failure_code:
+        type: string
+      fiat_transfer_id:
+        type: string
+      id:
+        type: string
+      proposal_id:
+        type: string
+      proposal_status:
+        type: string
+      requested_by:
+        type: string
+      signatures:
+        type: integer
+      source:
+        type: string
+      status:
+        type: string
+      threshold:
+        type: integer
     type: object
   payout.approvalsReply:
     properties:
@@ -1438,6 +1569,10 @@ definitions:
     properties:
       closed_at:
         type: string
+      closed_by:
+        type: string
+      created_at:
+        type: string
       ends_at:
         type: string
       id:
@@ -1540,6 +1675,21 @@ definitions:
         type: string
     required:
     - scope
+    type: object
+  staffledger.runSummaryView:
+    properties:
+      finished_at:
+        type: string
+      id:
+        type: string
+      scope:
+        type: string
+      scope_ref:
+        type: string
+      started_at:
+        type: string
+      status:
+        type: string
     type: object
   staffledger.runView:
     properties:
@@ -1648,6 +1798,53 @@ info:
   version: "1.0"
 paths:
   /admin/v1/accounting-periods:
+    get:
+      description: Newest first, paged by period number. Any staff member may read.
+      parameters:
+      - description: Only periods with this status
+        enum:
+        - open
+        - closing
+        - closed
+        in: query
+        name: status
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page (a period number)
+        in: query
+        name: after
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-staffledger_periodView'
+        "400":
+          description: Invalid filter or page
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List accounting periods
+      tags:
+      - ledger
     post:
       consumes:
       - application/json
@@ -2181,6 +2378,109 @@ paths:
       summary: Reverse a ledger transaction
       tags:
       - ledger
+  /admin/v1/payouts:
+    get:
+      description: Every business's payouts, newest first, each with who asked for
+        it, its business's approvals and, when the reserve pays it, its reserve transaction
+        (proposal_id) and how many signers approved it. Any staff member may read.
+      parameters:
+      - description: Only payouts with this status
+        enum:
+        - requested
+        - held
+        - sending
+        - completed
+        - failed
+        - cancelled
+        in: query
+        name: status
+        type: string
+      - description: Only this business
+        in: query
+        name: app_id
+        type: integer
+      - description: Only payouts made at or after this RFC 3339 time
+        in: query
+        name: from
+        type: string
+      - description: Only payouts made before this RFC 3339 time
+        in: query
+        name: to
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-payout_StaffPayoutView'
+        "400":
+          description: Invalid filter or page
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List payouts
+      tags:
+      - payouts
+  /admin/v1/payouts/{id}:
+    get:
+      description: One payout of any business, as GET /admin/v1/payouts shows it.
+        Any staff member may read.
+      parameters:
+      - description: Payout id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/payout.StaffPayoutView'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: Not found
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: Get a payout
+      tags:
+      - payouts
   /admin/v1/platform/reserves:
     post:
       consumes:
@@ -3101,6 +3401,72 @@ paths:
       tags:
       - reconciliation
   /admin/v1/reconciliation/runs:
+    get:
+      description: Newest first, without the holdings each skipped; read one run for
+        those. Any staff member may read.
+      parameters:
+      - description: Only runs with this status
+        enum:
+        - running
+        - balanced
+        - mismatch
+        - failed
+        in: query
+        name: status
+        type: string
+      - description: Only runs over this scope
+        enum:
+        - all
+        - chain
+        - wallet
+        - app
+        in: query
+        name: scope
+        type: string
+      - description: Only runs started at or after this RFC 3339 time
+        in: query
+        name: from
+        type: string
+      - description: Only runs started before this RFC 3339 time
+        in: query
+        name: to
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-staffledger_runSummaryView'
+        "400":
+          description: Invalid filter or page
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff, or the staff role may not do this
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List reconciliation runs
+      tags:
+      - reconciliation
     post:
       consumes:
       - application/json
@@ -3528,6 +3894,73 @@ paths:
       summary: List signature records
       tags:
       - staff
+  /admin/v1/unattributed:
+    get:
+      description: 'Transfers nobody asked for, across every business, newest first:
+        still waiting (unattributed), credited by staff (claimed) or sent back (returned).
+        Each lists its return attempts, oldest first; the next retry is attempt len(returns)+1.
+        Any staff member may read.'
+      parameters:
+      - description: Only this attribution
+        enum:
+        - unattributed
+        - claimed
+        - returned
+        in: query
+        name: attribution
+        type: string
+      - description: Only this business
+        in: query
+        name: app_id
+        type: integer
+      - description: Only this chain
+        in: query
+        name: chain_id
+        type: string
+      - description: Only transfers seen at or after this RFC 3339 time
+        in: query
+        name: from
+        type: string
+      - description: Only transfers seen before this RFC 3339 time
+        in: query
+        name: to
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-deposit_StaffUnattributedView'
+        "400":
+          description: Invalid filter or page
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "401":
+          description: Missing or invalid staff token
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Not active staff
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "429":
+          description: Rate limit exceeded
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - StaffAuth: []
+      summary: List unattributed transfers
+      tags:
+      - unattributed
   /admin/v1/unattributed/{id}/claim:
     post:
       consumes:

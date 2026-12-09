@@ -54,8 +54,10 @@ func Module(cfg Config) httpapi.Module {
 		r.Admin.POST("/unattributed/:id/return/retry", admin, h.retryReturn)
 		r.Admin.GET("/reconciliation/results", anyStaff, h.listResults)
 		r.Admin.POST("/reconciliation/results/:id/resolve", admin, h.resolve)
+		r.Admin.GET("/reconciliation/runs", anyStaff, h.listRuns)
 		r.Admin.POST("/reconciliation/runs", anyStaff, h.startRun)
 		r.Admin.GET("/reconciliation/runs/:id", anyStaff, h.getRun)
+		r.Admin.GET("/accounting-periods", anyStaff, h.listPeriods)
 		r.Admin.POST("/accounting-periods", admin, h.openPeriod)
 		r.Admin.POST("/accounting-periods/:id/close", admin, h.closePeriod)
 	}

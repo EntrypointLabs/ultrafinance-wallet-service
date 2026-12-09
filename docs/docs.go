@@ -16,6 +16,78 @@ const docTemplate = `{
     "basePath": "{{.BasePath}}",
     "paths": {
         "/admin/v1/accounting-periods": {
+            "get": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Newest first, paged by period number. Any staff member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "List accounting periods",
+                "parameters": [
+                    {
+                        "enum": [
+                            "open",
+                            "closing",
+                            "closed"
+                        ],
+                        "type": "string",
+                        "description": "Only periods with this status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The next value of the previous page (a period number)",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-staffledger_periodView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid filter or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not active staff, or the staff role may not do this",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
             "post": {
                 "security": [
                     {
@@ -805,6 +877,159 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflicts with the current state",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/payouts": {
+            "get": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Every business's payouts, newest first, each with who asked for it, its business's approvals and, when the reserve pays it, its reserve transaction (proposal_id) and how many signers approved it. Any staff member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "payouts"
+                ],
+                "summary": "List payouts",
+                "parameters": [
+                    {
+                        "enum": [
+                            "requested",
+                            "held",
+                            "sending",
+                            "completed",
+                            "failed",
+                            "cancelled"
+                        ],
+                        "type": "string",
+                        "description": "Only payouts with this status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this business",
+                        "name": "app_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only payouts made at or after this RFC 3339 time",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only payouts made before this RFC 3339 time",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-payout_StaffPayoutView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid filter or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not active staff",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/payouts/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "One payout of any business, as GET /admin/v1/payouts shows it. Any staff member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "payouts"
+                ],
+                "summary": "Get a payout",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Payout id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/payout.StaffPayoutView"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not active staff",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -2236,6 +2461,103 @@ const docTemplate = `{
             }
         },
         "/admin/v1/reconciliation/runs": {
+            "get": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Newest first, without the holdings each skipped; read one run for those. Any staff member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reconciliation"
+                ],
+                "summary": "List reconciliation runs",
+                "parameters": [
+                    {
+                        "enum": [
+                            "running",
+                            "balanced",
+                            "mismatch",
+                            "failed"
+                        ],
+                        "type": "string",
+                        "description": "Only runs with this status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "all",
+                            "chain",
+                            "wallet",
+                            "app"
+                        ],
+                        "type": "string",
+                        "description": "Only runs over this scope",
+                        "name": "scope",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only runs started at or after this RFC 3339 time",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only runs started before this RFC 3339 time",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-staffledger_runSummaryView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid filter or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not active staff, or the staff role may not do this",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
             "post": {
                 "security": [
                     {
@@ -2885,6 +3207,104 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/httpapi.List-signing_RecordView"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/v1/unattributed": {
+            "get": {
+                "security": [
+                    {
+                        "StaffAuth": []
+                    }
+                ],
+                "description": "Transfers nobody asked for, across every business, newest first: still waiting (unattributed), credited by staff (claimed) or sent back (returned). Each lists its return attempts, oldest first; the next retry is attempt len(returns)+1. Any staff member may read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "unattributed"
+                ],
+                "summary": "List unattributed transfers",
+                "parameters": [
+                    {
+                        "enum": [
+                            "unattributed",
+                            "claimed",
+                            "returned"
+                        ],
+                        "type": "string",
+                        "description": "Only this attribution",
+                        "name": "attribution",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this business",
+                        "name": "app_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this chain",
+                        "name": "chain_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only transfers seen at or after this RFC 3339 time",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only transfers seen before this RFC 3339 time",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-deposit_StaffUnattributedView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid filter or page",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid staff token",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Not active staff",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit exceeded",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
                         }
                     }
                 }
@@ -6027,6 +6447,79 @@ const docTemplate = `{
                 }
             }
         },
+        "deposit.ReturnView": {
+            "type": "object",
+            "properties": {
+                "completed_at": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "failure_code": {
+                    "type": "string"
+                },
+                "movement_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "deposit.StaffUnattributedView": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "asset_id": {
+                    "type": "integer"
+                },
+                "attribution": {
+                    "type": "string"
+                },
+                "chain_id": {
+                    "type": "string"
+                },
+                "confirmed_at": {
+                    "type": "string"
+                },
+                "from_address": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "platform_wallet_id": {
+                    "type": "string"
+                },
+                "returns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/deposit.ReturnView"
+                    }
+                },
+                "seen_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "to_address": {
+                    "type": "string"
+                },
+                "token_address": {
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "type": "string"
+                }
+            }
+        },
         "deposit.UnattributedView": {
             "type": "object",
             "properties": {
@@ -6072,6 +6565,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/builderfee.Sweep"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-deposit_StaffUnattributedView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/deposit.StaffUnattributedView"
                     }
                 },
                 "next": {
@@ -6128,6 +6635,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/payout.PayoutView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-payout_StaffPayoutView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/payout.StaffPayoutView"
                     }
                 },
                 "next": {
@@ -6233,6 +6754,20 @@ const docTemplate = `{
                 }
             }
         },
+        "httpapi.List-staffledger_periodView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.periodView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
         "httpapi.List-staffledger_resultView": {
             "type": "object",
             "properties": {
@@ -6240,6 +6775,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/staffledger.resultView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-staffledger_runSummaryView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.runSummaryView"
                     }
                 },
                 "next": {
@@ -6415,6 +6964,9 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "proposal_id": {
+                    "type": "string"
+                },
                 "proposal_status": {
                     "type": "string"
                 },
@@ -6545,6 +7097,74 @@ const docTemplate = `{
                 },
                 "updated_by": {
                     "type": "string"
+                }
+            }
+        },
+        "payout.StaffPayoutView": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "approvals_required": {
+                    "type": "integer"
+                },
+                "approved_at": {
+                    "type": "string"
+                },
+                "asset_id": {
+                    "type": "integer"
+                },
+                "awaiting_approval": {
+                    "type": "boolean"
+                },
+                "completed_at": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "decisions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/payout.DecisionView"
+                    }
+                },
+                "destination_id": {
+                    "type": "string"
+                },
+                "failure_code": {
+                    "type": "string"
+                },
+                "fiat_transfer_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "proposal_id": {
+                    "type": "string"
+                },
+                "proposal_status": {
+                    "type": "string"
+                },
+                "requested_by": {
+                    "type": "string"
+                },
+                "signatures": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "threshold": {
+                    "type": "integer"
                 }
             }
         },
@@ -8080,6 +8700,12 @@ const docTemplate = `{
                 "closed_at": {
                     "type": "string"
                 },
+                "closed_by": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
                 "ends_at": {
                     "type": "string"
                 },
@@ -8231,6 +8857,29 @@ const docTemplate = `{
                 "scope_ref": {
                     "type": "string",
                     "maxLength": 100
+                }
+            }
+        },
+        "staffledger.runSummaryView": {
+            "type": "object",
+            "properties": {
+                "finished_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "scope_ref": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
                 }
             }
         },

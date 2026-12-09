@@ -16,6 +16,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/housekeeping"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/reconcile"
@@ -452,6 +453,30 @@ func (s *Service) Results(ctx context.Context, status string, page store.Page) (
 	return rows, q.Scan(ctx)
 }
 
+// RunFilter narrows a list of reconciliation runs; empty fields match everything.
+type RunFilter struct {
+	Status string
+	Scope  string
+	Window httpapi.Window
+}
+
+// Runs returns one page of reconciliation runs matching f, newest first, with one extra row for the cursor.
+func (s *Service) Runs(ctx context.Context, f RunFilter, page store.Page) ([]model.ReconciliationRun, error) {
+	var rows []model.ReconciliationRun
+	q := s.platform.NewSelect().Model(&rows).OrderExpr("id DESC").Limit(int64(page.Limit + 1))
+	if f.Status != "" {
+		q = q.Where("status = ?", f.Status)
+	}
+	if f.Scope != "" {
+		q = q.Where("scope = ?", f.Scope)
+	}
+	q = f.Window.Narrow(q, "started_at")
+	if page.After != uuid.Nil {
+		q = q.Where("id < ?", page.After)
+	}
+	return rows, q.Scan(ctx)
+}
+
 // StartRun reconciles the given scope now and returns the finished run.
 func (s *Service) StartRun(ctx context.Context, scope reconcile.Scope) (model.ReconciliationRun, error) {
 	return s.runner.Run(ctx, scope)
@@ -474,6 +499,19 @@ func (s *Service) Skips(ctx context.Context, runID uuid.UUID) ([]model.Reconcili
 // OpenPeriod opens an accounting period, or returns the one already there with the same start and end.
 func (s *Service) OpenPeriod(ctx context.Context, actor audit.Actor, startsAt, endsAt time.Time) (model.AccountingPeriod, bool, error) {
 	return s.periods.Open(ctx, actor, startsAt, endsAt)
+}
+
+// Periods returns up to limit+1 accounting periods, newest first, optionally only those with the given status and those numbered below before.
+func (s *Service) Periods(ctx context.Context, status string, limit int, before int64) ([]model.AccountingPeriod, error) {
+	var rows []model.AccountingPeriod
+	q := s.platform.NewSelect().Model(&rows).OrderExpr("id DESC").Limit(int64(limit + 1))
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	if before > 0 {
+		q = q.Where("id < ?", before)
+	}
+	return rows, q.Scan(ctx)
 }
 
 // ClosePeriod takes a period one step toward closed.

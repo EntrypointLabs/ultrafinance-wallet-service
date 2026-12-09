@@ -104,15 +104,20 @@ type resultView struct {
 	CreatedAt               time.Time    `json:"created_at"`
 }
 
-// runView is one reconciliation run and the holdings it left for the next run.
-type runView struct {
+// runSummaryView is one reconciliation run as the list shows it.
+type runSummaryView struct {
 	ID         uuid.UUID  `json:"id"`
 	Scope      string     `json:"scope"`
 	ScopeRef   *string    `json:"scope_ref,omitempty"`
 	Status     string     `json:"status"`
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
-	Skipped    []skipView `json:"skipped"`
+}
+
+// runView is one reconciliation run and the holdings it left for the next run.
+type runView struct {
+	runSummaryView
+	Skipped []skipView `json:"skipped"`
 }
 
 // skipView is one holding a run did not compare, and why; a skip is not a mismatch.
@@ -123,11 +128,13 @@ type skipView struct {
 
 // periodView is one accounting period.
 type periodView struct {
-	ID       int        `json:"id"`
-	StartsAt time.Time  `json:"starts_at"`
-	EndsAt   time.Time  `json:"ends_at"`
-	Status   string     `json:"status"`
-	ClosedAt *time.Time `json:"closed_at,omitempty"`
+	ID        int        `json:"id"`
+	StartsAt  time.Time  `json:"starts_at"`
+	EndsAt    time.Time  `json:"ends_at"`
+	Status    string     `json:"status"`
+	ClosedBy  *uuid.UUID `json:"closed_by,omitempty"`
+	ClosedAt  *time.Time `json:"closed_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 // treasuryView is a business's money per unit: spendable treasury, fee revenue, and what is held for payouts.
@@ -237,9 +244,14 @@ func toResultView(r model.ReconciliationResult) resultView {
 	}
 }
 
+// toRunSummaryView turns a reconciliation run row into its list shape.
+func toRunSummaryView(r model.ReconciliationRun) runSummaryView {
+	return runSummaryView{ID: r.ID, Scope: r.Scope, ScopeRef: r.ScopeRef, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt}
+}
+
 // toRunView turns a reconciliation run row and its skips into its reply shape.
 func toRunView(r model.ReconciliationRun, skips []model.ReconciliationSkip) runView {
-	out := runView{ID: r.ID, Scope: r.Scope, ScopeRef: r.ScopeRef, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Skipped: []skipView{}}
+	out := runView{runSummaryView: toRunSummaryView(r), Skipped: []skipView{}}
 	for _, s := range skips {
 		out.Skipped = append(out.Skipped, skipView{LedgerAccountID: s.LedgerAccountID, Reason: s.Reason})
 	}
@@ -248,7 +260,7 @@ func toRunView(r model.ReconciliationRun, skips []model.ReconciliationSkip) runV
 
 // toPeriodView turns an accounting period row into its reply shape.
 func toPeriodView(p model.AccountingPeriod) periodView {
-	return periodView{ID: p.ID, StartsAt: p.StartsAt, EndsAt: p.EndsAt, Status: p.Status, ClosedAt: p.ClosedAt}
+	return periodView{ID: p.ID, StartsAt: p.StartsAt, EndsAt: p.EndsAt, Status: p.Status, ClosedBy: p.ClosedBy, ClosedAt: p.ClosedAt, CreatedAt: p.CreatedAt}
 }
 
 // toAccountView turns a ledger account row into its reply shape.

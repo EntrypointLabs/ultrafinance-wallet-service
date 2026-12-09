@@ -1,6 +1,7 @@
 // HTTP handlers for payout destinations and payouts. API keys list destinations and make payouts under /v1 but may not
 // add or remove destinations (403 destination_console_only); vendoring does that for the console under
-// /internal/v1/apps/{app_id}, and staff cancel payouts through /admin/v1. Writes answer 201 when new, else 200.
+// /internal/v1/apps/{app_id}, and staff list, read and cancel payouts through /admin/v1. Writes answer 201 when new,
+// else 200.
 
 package payout
 
@@ -17,6 +18,7 @@ import (
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/apikey"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 )
 
 // idempotencyHeader is the header every write carries.
@@ -48,6 +50,8 @@ func Module(svc *Service, caller CallerOf, idempotent gin.HandlerFunc) httpapi.M
 		r.API.POST("/payouts", append(write, h.createPayout)...)
 		r.API.GET("/payouts", read, h.listPayouts)
 		r.API.GET("/payouts/:id", read, h.getPayout)
+		r.Admin.GET("/payouts", httpapi.RequireStaff(d), h.staffListPayouts)
+		r.Admin.GET("/payouts/:id", httpapi.RequireStaff(d), h.staffGetPayout)
 		r.Admin.POST("/apps/:app_id/payouts/:id/cancel", append(d.Strict(httpapi.LimitStaffSign), httpapi.RequireStaff(d, httpapi.StaffAdmin, httpapi.StaffRisk), h.cancelPayout)...)
 		r.Internal.GET("/apps/:app_id/payout-destinations", httpapi.RequireVendoringApp(d), h.serviceListDestinations)
 		r.Internal.GET("/apps/:app_id/payouts", httpapi.RequireVendoringApp(d), h.serviceListPayouts)
@@ -508,6 +512,87 @@ func (h *Handler) getPayout(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, payoutView(row))
+}
+
+// staffListPayouts handles GET /admin/v1/payouts.
+// @Summary List payouts
+// @Description Every business's payouts, newest first, each with who asked for it, its business's approvals and, when the reserve pays it, its reserve transaction (proposal_id) and how many signers approved it. Any staff member may read.
+// @Tags payouts
+// @Produce json
+// @Security StaffAuth
+// @Param status query string false "Only payouts with this status" Enums(requested, held, sending, completed, failed, cancelled)
+// @Param app_id query int false "Only this business"
+// @Param from query string false "Only payouts made at or after this RFC 3339 time"
+// @Param to query string false "Only payouts made before this RFC 3339 time"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[StaffPayoutView]
+// @Failure 400 {object} httperror.Response "Invalid filter or page"
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/payouts [get]
+func (h *Handler) staffListPayouts(c *gin.Context) {
+	page, err := httpapi.PageOf(c)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	f := PayoutFilter{Status: c.Query("status")}
+	if f.AppID, err = httpapi.QueryAppID(c); err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	if f.Window, err = httpapi.WindowOf(c); err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	ctx := c.Request.Context()
+	rows, err := h.svc.StaffPayouts(ctx, f, page)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	kept := httpapi.NewList(rows, page, payoutID, func(p model.Payout) model.Payout { return p })
+	views, err := h.svc.StaffViews(ctx, kept.Items)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, httpapi.List[StaffPayoutView]{Items: views, Next: kept.Next})
+}
+
+// staffGetPayout handles GET /admin/v1/payouts/{id}.
+// @Summary Get a payout
+// @Description One payout of any business, as GET /admin/v1/payouts shows it. Any staff member may read.
+// @Tags payouts
+// @Produce json
+// @Security StaffAuth
+// @Param id path string true "Payout id"
+// @Success 200 {object} StaffPayoutView
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff"
+// @Failure 404 {object} httperror.Response "Not found"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/payouts/{id} [get]
+func (h *Handler) staffGetPayout(c *gin.Context) {
+	id, err := httpapi.ParamID(c, "id")
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	ctx := c.Request.Context()
+	row, err := h.svc.StaffPayout(ctx, id)
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	views, err := h.svc.StaffViews(ctx, []model.Payout{row})
+	if err != nil {
+		h.deps.Fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, views[0])
 }
 
 // cancelPayout handles POST /admin/v1/apps/{app_id}/payouts/{id}/cancel for staff.

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -90,12 +89,7 @@ func ListRecords(ctx context.Context, db bun.IDB, f RecordFilter, page store.Pag
 	if f.Outcome != "" {
 		q = q.Where("outcome = ?", f.Outcome)
 	}
-	if f.From != nil {
-		q = q.Where("occurred_at >= ?", *f.From)
-	}
-	if f.To != nil {
-		q = q.Where("occurred_at < ?", *f.To)
-	}
+	q = httpapi.Window{From: f.From, To: f.To}.Narrow(q, "occurred_at")
 	if page.After != uuid.Nil {
 		q = q.Where("id < ?", page.After)
 	}
@@ -144,13 +138,9 @@ func (h recordHandler) staffList(c *gin.Context) {
 		h.deps.Fail(c, err)
 		return
 	}
-	if raw := c.Query("app_id"); raw != "" {
-		id, err := strconv.Atoi(raw)
-		if err != nil || id < 1 {
-			h.deps.Fail(c, httperror.BadRequest("app_id must be a business id"))
-			return
-		}
-		f.AppID = &id
+	if f.AppID, err = httpapi.QueryAppID(c); err != nil {
+		h.deps.Fail(c, err)
+		return
 	}
 	h.list(c, f)
 }
@@ -213,14 +203,7 @@ func recordFilter(c *gin.Context) (RecordFilter, error) {
 		}
 		f.CustomerID = &id
 	}
-	for name, dst := range map[string]**time.Time{"from": &f.From, "to": &f.To} {
-		if raw := c.Query(name); raw != "" {
-			t, err := time.Parse(time.RFC3339, raw)
-			if err != nil {
-				return f, httperror.BadRequest(name + " must be an RFC 3339 time")
-			}
-			*dst = &t
-		}
-	}
-	return f, nil
+	w, err := httpapi.WindowOf(c)
+	f.From, f.To = w.From, w.To
+	return f, err
 }

@@ -106,15 +106,22 @@ type DecisionView struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// ApprovalView is a payout with who asked for it, whether it still waits for the business's own people and what they decided, and, when the reserve pays it, how many of the reserve's signers approved its transaction so far.
+// ApprovalView is a payout with who asked for it, whether it still waits for the business's own people and what they decided, and, when the reserve pays it, its reserve transaction and how many of the reserve's signers approved it so far.
 type ApprovalView struct {
 	PayoutView
 	RequestedBy      uuid.UUID      `json:"requested_by"`
 	AwaitingApproval bool           `json:"awaiting_approval"`
 	Decisions        []DecisionView `json:"decisions"`
+	ProposalID       *uuid.UUID     `json:"proposal_id"`
 	ProposalStatus   *string        `json:"proposal_status"`
 	Signatures       int            `json:"signatures"`
 	Threshold        *int           `json:"threshold"`
+}
+
+// StaffPayoutView is a payout as staff see it: its business, who asked for it, its approvals and its reserve transaction.
+type StaffPayoutView struct {
+	ApprovalView
+	AppID int `json:"app_id"`
 }
 
 // policyRequest is the body of PUT /internal/v1/apps/{app_id}/payout-approval-policy: the policy and the console user who saved it.

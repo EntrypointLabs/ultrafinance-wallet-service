@@ -14,6 +14,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/backoff"
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/signing"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
@@ -171,6 +172,13 @@ func getPayout(ctx context.Context, db bun.IDB, appID int, id uuid.UUID) (model.
 	return row, store.Wrap(err)
 }
 
+// payoutByID returns the payout with the given id, whichever business it belongs to.
+func payoutByID(ctx context.Context, db bun.IDB, id uuid.UUID) (model.Payout, error) {
+	var row model.Payout
+	err := db.NewSelect().Model(&row).Where("id = ?", id).Scan(ctx)
+	return row, store.Wrap(err)
+}
+
 // payoutByFiatTransfer returns the payout paid through the given outgoing fiat transfer.
 func payoutByFiatTransfer(ctx context.Context, db bun.IDB, appID int, fiatTransferID uuid.UUID) (model.Payout, error) {
 	var row model.Payout
@@ -178,10 +186,24 @@ func payoutByFiatTransfer(ctx context.Context, db bun.IDB, appID int, fiatTransf
 	return row, store.Wrap(err)
 }
 
-// listPayouts returns one page of the app's payouts, newest first, with one extra row for the cursor.
-func listPayouts(ctx context.Context, db bun.IDB, appID int, page store.Page) ([]model.Payout, error) {
+// PayoutFilter narrows a list of payouts; empty fields match everything.
+type PayoutFilter struct {
+	AppID  *int
+	Status string
+	Window httpapi.Window
+}
+
+// listPayouts returns one page of the payouts matching f, newest first, with one extra row for the cursor.
+func listPayouts(ctx context.Context, db bun.IDB, f PayoutFilter, page store.Page) ([]model.Payout, error) {
 	var rows []model.Payout
-	q := db.NewSelect().Model(&rows).Where("app_id = ?", appID).OrderExpr("id desc").Limit(int64(page.Limit + 1))
+	q := db.NewSelect().Model(&rows).OrderExpr("id desc").Limit(int64(page.Limit + 1))
+	if f.AppID != nil {
+		q = q.Where("app_id = ?", *f.AppID)
+	}
+	if f.Status != "" {
+		q = q.Where("status = ?", f.Status)
+	}
+	q = f.Window.Narrow(q, "created_at")
 	if page.After != uuid.Nil {
 		q = q.Where("id < ?", page.After)
 	}

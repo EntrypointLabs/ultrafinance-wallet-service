@@ -8,15 +8,19 @@ package deposit
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 	"go.uber.org/zap"
 
+	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/httpapi"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/model"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/store"
@@ -215,16 +219,91 @@ func TestListsUnattributedNewestFirst(t *testing.T) {
 		ids = append(ids, row.ID)
 	}
 	ctx := context.Background()
-	first, err := listUnattributed(ctx, f.d.App, f.app.AppID, store.Page{Limit: 2})
+	first, err := listUnattributed(ctx, f.d.App, ofApp(f.app.AppID), store.Page{Limit: 2})
 	require.NoError(t, err)
 	require.Len(t, first, 3)
 	require.Equal(t, ids[2], first[0].ID)
 	require.Equal(t, ids[1], first[1].ID)
-	rest, err := listUnattributed(ctx, f.d.App, f.app.AppID, store.Page{Limit: 2, After: first[1].ID})
+	rest, err := listUnattributed(ctx, f.d.App, ofApp(f.app.AppID), store.Page{Limit: 2, After: first[1].ID})
 	require.NoError(t, err)
 	require.Len(t, rest, 1)
 	require.Equal(t, ids[0], rest[0].ID)
-	none, err := listUnattributed(ctx, f.d.App, other.AppID, store.Page{Limit: 2})
+	none, err := listUnattributed(ctx, f.d.App, ofApp(other.AppID), store.Page{Limit: 2})
 	require.NoError(t, err)
 	require.Empty(t, none, fmt.Sprintf("app %d must not see app %d's transfers", other.AppID, f.app.AppID))
+}
+
+// ofApp is the business list's filter: one app's transfers still waiting.
+func ofApp(appID int) unattributedFilter {
+	return unattributedFilter{AppID: &appID, Attributions: []string{"unattributed"}}
+}
+
+// TestStaffListsUnattributed checks staff see every business's waiting, claimed and returned transfers, filtered, with each return attempt in order.
+func TestStaffListsUnattributed(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	other := testdb.App(t, f.d.Admin)
+	stray := func(attribution string, amount int64) model.OnchainTransfer {
+		return confirmed(t, f.d.Admin, model.OnchainTransfer{
+			TokenAddress: ledger.Ptr(usdcBase), AssetID: &f.assets.USDCBase, Amount: model.NewAmount(amount), FromAddress: senderAddr,
+			ToAddress: depositAddr, AppID: &f.app.AppID, DepositAddressID: &f.deposit.ID, Attribution: attribution,
+		})
+	}
+	waiting := stray("unattributed", 5)
+	claimed := stray("claimed", 6)
+	stray("matched", 7)
+
+	all, err := listUnattributed(ctx, f.d.App, unattributedFilter{Attributions: staffAttributions}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, all, 2, "a matched transfer is not listed")
+	require.Equal(t, claimed.ID, all[0].ID)
+
+	onlyClaimed, err := listUnattributed(ctx, f.d.App, unattributedFilter{Attributions: []string{"claimed"}}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, onlyClaimed, 1)
+	require.Equal(t, claimed.ID, onlyClaimed[0].ID)
+
+	otherApp, err := listUnattributed(ctx, f.d.App, unattributedFilter{AppID: &other.AppID, Attributions: staffAttributions}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, otherApp)
+
+	later := time.Now().Add(time.Hour)
+	none, err := listUnattributed(ctx, f.d.App, unattributedFilter{Attributions: staffAttributions, Window: httpapi.Window{From: &later}}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, none)
+
+	failed := model.Movement{ID: uuid.Must(uuid.NewV7()), Status: "failed", ReturnOnchainTransferID: &waiting.ID}
+	queued := model.Movement{ID: uuid.Must(uuid.NewV7()), Status: "queued", ReturnOnchainTransferID: &waiting.ID}
+	items := []StaffUnattributedView{toStaffView(claimed), toStaffView(waiting)}
+	addReturns(items, []model.Movement{failed, queued})
+	require.Empty(t, items[0].Returns)
+	require.Len(t, items[1].Returns, 2)
+	require.Equal(t, "failed", items[1].Returns[0].Status)
+	require.Equal(t, queued.ID, items[1].Returns[1].MovementID)
+	require.Equal(t, "unattributed", items[1].Attribution)
+	require.Equal(t, f.app.AppID, *items[1].AppID)
+
+	returns, err := listReturns(ctx, f.d.App, []uuid.UUID{waiting.ID})
+	require.NoError(t, err)
+	require.Empty(t, returns)
+}
+
+// TestStaffFilterRejectsBadValues checks the staff list refuses an unknown attribution, a bad app id and a bad time.
+func TestStaffFilterRejectsBadValues(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	read := func(query string) (unattributedFilter, error) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/admin/v1/unattributed?"+query, nil)
+		return staffFilter(c)
+	}
+	f, err := read("attribution=returned&app_id=4&chain_id=base&from=2026-12-01T00:00:00Z")
+	require.NoError(t, err)
+	require.Equal(t, []string{"returned"}, f.Attributions)
+	require.Equal(t, 4, *f.AppID)
+	require.Equal(t, "base", f.ChainID)
+	require.NotNil(t, f.Window.From)
+	for _, bad := range []string{"attribution=matched", "app_id=zero", "to=yesterday"} {
+		_, err := read(bad)
+		require.Error(t, err, bad)
+	}
 }

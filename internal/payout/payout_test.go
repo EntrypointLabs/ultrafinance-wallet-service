@@ -931,6 +931,56 @@ func TestApprovals(t *testing.T) {
 	require.Empty(t, got)
 }
 
+// TestStaffPayouts checks staff list every payout with its business and reserve transaction, filter by status, business and time, and read one by id.
+func TestStaffPayouts(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	dest := usdcDestination(t, f)
+	first, _, err := f.svc.Create(ctx, f.who, "staff-1", payoutRequest{DestinationID: dest.ID, Source: "treasury", AssetID: f.assets.USDCBase, Amount: model.NewAmount(2_000)})
+	require.NoError(t, err)
+	_, err = f.svc.DispatchOnce(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, f.queue.proposed, 1)
+	proposal := model.ReserveProposal{MovementID: f.queue.proposed[0].ID, PlatformWalletID: f.reserve.ID, ChainID: testdb.ChainBase}
+	_, err = f.d.Admin.NewInsert().Model(&proposal).Returning("id").Exec(ctx)
+	require.NoError(t, err)
+	second, _, err := f.svc.Create(ctx, f.who, "staff-2", payoutRequest{DestinationID: dest.ID, Source: "treasury", AssetID: f.assets.USDCBase, Amount: model.NewAmount(3_000)})
+	require.NoError(t, err)
+	_, err = f.svc.Cancel(ctx, f.app.AppID, second.ID, audit.Actor{Type: audit.ActorPlatformUser, ID: uuid.NewString()})
+	require.NoError(t, err)
+
+	page := store.Page{Limit: 1}
+	rows, err := f.svc.StaffPayouts(ctx, PayoutFilter{}, page)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, second.ID, rows[0].ID)
+
+	held, err := f.svc.StaffPayouts(ctx, PayoutFilter{Status: statusHeld}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, held, 1)
+	views, err := f.svc.StaffViews(ctx, held)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, views[0].ID)
+	require.Equal(t, f.app.AppID, views[0].AppID)
+	require.Equal(t, proposal.ID, *views[0].ProposalID)
+	require.Equal(t, "pending", *views[0].ProposalStatus)
+
+	otherApp := f.app.AppID + 1000
+	none, err := f.svc.StaffPayouts(ctx, PayoutFilter{AppID: &otherApp}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, none)
+	later := time.Now().Add(time.Hour)
+	none, err = f.svc.StaffPayouts(ctx, PayoutFilter{Window: httpapi.Window{From: &later}}, store.Page{Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, none)
+
+	got, err := f.svc.StaffPayout(ctx, second.ID)
+	require.NoError(t, err)
+	require.Equal(t, statusCancelled, got.Status)
+	_, err = f.svc.StaffPayout(ctx, uuid.New())
+	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
 // policy saves an approval policy for the fixture's app: payouts of 0.001 USD (1000 base units) or more need the given number of approvals.
 func policy(t *testing.T, f fixture, approvals int16) model.PayoutApprovalPolicy {
 	t.Helper()

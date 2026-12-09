@@ -384,6 +384,41 @@ func (h handler) listResults(c *gin.Context) {
 	h.reply(c, http.StatusOK, list, err)
 }
 
+// listRuns lists reconciliation runs, newest first, optionally by status, scope and start time.
+// @Summary List reconciliation runs
+// @Description Newest first, without the holdings each skipped; read one run for those. Any staff member may read.
+// @Tags reconciliation
+// @Produce json
+// @Security StaffAuth
+// @Param status query string false "Only runs with this status" Enums(running, balanced, mismatch, failed)
+// @Param scope query string false "Only runs over this scope" Enums(all, chain, wallet, app)
+// @Param from query string false "Only runs started at or after this RFC 3339 time"
+// @Param to query string false "Only runs started before this RFC 3339 time"
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query string false "The next value of the previous page"
+// @Success 200 {object} httpapi.List[runSummaryView]
+// @Failure 400 {object} httperror.Response "Invalid filter or page"
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/reconciliation/runs [get]
+func (h handler) listRuns(c *gin.Context) {
+	page, err := httpapi.PageOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	window, err := httpapi.WindowOf(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	f := RunFilter{Status: c.Query("status"), Scope: c.Query("scope"), Window: window}
+	rows, err := h.svc.Runs(c.Request.Context(), f, page)
+	list := httpapi.NewList(rows, page, func(r model.ReconciliationRun) uuid.UUID { return r.ID }, toRunSummaryView)
+	h.reply(c, http.StatusOK, list, err)
+}
+
 // startRun reconciles a scope now.
 // @Summary Start a reconciliation run
 // @Description Reconciles all accounts, a chain, a wallet or an app now. Holdings that could not be compared this run (a movement in flight, venue events not booked yet, a failed or timed-out read, or a mismatch that changed when read again) are listed under skipped; a skip is not a mismatch.
@@ -446,6 +481,32 @@ func (h handler) getRun(c *gin.Context) {
 	}
 	run, err := h.svc.Run(c.Request.Context(), id)
 	h.replyRun(c, run, err)
+}
+
+// listPeriods lists accounting periods, newest first, optionally by status.
+// @Summary List accounting periods
+// @Description Newest first, paged by period number. Any staff member may read.
+// @Tags ledger
+// @Produce json
+// @Security StaffAuth
+// @Param status query string false "Only periods with this status" Enums(open, closing, closed)
+// @Param limit query int false "Page size, 1 to 200"
+// @Param after query int false "The next value of the previous page (a period number)"
+// @Success 200 {object} httpapi.List[periodView]
+// @Failure 400 {object} httperror.Response "Invalid filter or page"
+// @Failure 401 {object} httperror.Response "Missing or invalid staff token"
+// @Failure 403 {object} httperror.Response "Not active staff, or the staff role may not do this"
+// @Failure 429 {object} httperror.Response "Rate limit exceeded"
+// @Router /admin/v1/accounting-periods [get]
+func (h handler) listPeriods(c *gin.Context) {
+	limit, before, err := seqPage(c)
+	if err != nil {
+		h.d.Fail(c, err)
+		return
+	}
+	rows, err := h.svc.Periods(c.Request.Context(), c.Query("status"), limit, before)
+	list := seqList(rows, limit, func(p model.AccountingPeriod) int64 { return int64(p.ID) }, toPeriodView)
+	h.reply(c, http.StatusOK, list, err)
 }
 
 // openPeriod opens an accounting period, or returns the one with the same start and end.
@@ -670,23 +731,25 @@ func (h handler) entries(c *gin.Context) {
 		return
 	}
 	rows, err := h.statements.Entries(c.Request.Context(), appID, id, limit, before)
-	if err != nil {
-		h.d.Fail(c, err)
-		return
-	}
+	list := seqList(rows, limit, func(e model.LedgerEntry) int64 { return e.Seq }, toEntryView)
+	h.reply(c, http.StatusOK, list, err)
+}
+
+// seqList builds a list reply from rows fetched with one extra row, using seq to name the cursor row by its number.
+func seqList[R, T any](rows []R, limit int, seq func(R) int64, convert func(R) T) httpapi.List[T] {
 	next := ""
 	if len(rows) > limit {
 		rows = rows[:limit]
-		next = strconv.FormatInt(rows[len(rows)-1].Seq, 10)
+		next = strconv.FormatInt(seq(rows[len(rows)-1]), 10)
 	}
-	items := make([]entryView, 0, len(rows))
-	for _, e := range rows {
-		items = append(items, toEntryView(e))
+	items := make([]T, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, convert(row))
 	}
-	c.JSON(http.StatusOK, httpapi.List[entryView]{Items: items, Next: next})
+	return httpapi.List[T]{Items: items, Next: next}
 }
 
-// seqPage reads the limit and the after cursor, an entry seq, of an entries list.
+// seqPage reads the limit and the after cursor, an entry seq or a period number, of a list paged by number.
 func seqPage(c *gin.Context) (int, int64, error) {
 	limit := httpapi.DefaultLimit
 	if raw := c.Query("limit"); raw != "" {

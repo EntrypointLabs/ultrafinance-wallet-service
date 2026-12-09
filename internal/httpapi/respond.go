@@ -1,6 +1,7 @@
 // Helpers every handler shares. NewErrorMapper maps known errors to statuses, including the ledger's refusals (402 below
 // zero, 409 reused key, 423 frozen account, 403 staff-only, 422 otherwise). Bind, RetryKey, ParamID and PageOf read
-// requests. NewList builds a list reply from one row more than the page size, using the last kept id as the next cursor.
+// requests; WindowOf and QueryAppID read the from, to and app_id filters of staff lists. NewList builds a list reply
+// from one row more than the page size, using the last kept id as the next cursor.
 
 package httpapi
 
@@ -9,11 +10,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/fees"
 	"github.com/EntrypointLabs/ultrafinance-wallet-service/internal/ledger"
@@ -127,6 +130,51 @@ func PageOf(c *gin.Context) (store.Page, error) {
 		page.After = id
 	}
 	return page, nil
+}
+
+// Window is the optional time range a list is narrowed to: From inclusive, To exclusive.
+type Window struct {
+	From *time.Time
+	To   *time.Time
+}
+
+// WindowOf reads the optional from and to query parameters as RFC 3339 times.
+func WindowOf(c *gin.Context) (Window, error) {
+	var w Window
+	for name, dst := range map[string]**time.Time{"from": &w.From, "to": &w.To} {
+		if raw := c.Query(name); raw != "" {
+			t, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return w, httperror.BadRequest(name + " must be an RFC 3339 time")
+			}
+			*dst = &t
+		}
+	}
+	return w, nil
+}
+
+// Narrow keeps only the rows of q whose column falls inside the window.
+func (w Window) Narrow(q *bun.SelectQuery, column string) *bun.SelectQuery {
+	if w.From != nil {
+		q = q.Where("? >= ?", bun.Ident(column), *w.From)
+	}
+	if w.To != nil {
+		q = q.Where("? < ?", bun.Ident(column), *w.To)
+	}
+	return q
+}
+
+// QueryAppID reads the optional app_id query parameter and refuses one that is not a business id.
+func QueryAppID(c *gin.Context) (*int, error) {
+	raw := c.Query("app_id")
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil || id < 1 {
+		return nil, httperror.BadRequest("app_id must be a business id")
+	}
+	return &id, nil
 }
 
 // NewList builds a list reply from rows fetched with one extra row, using id to name the cursor row.

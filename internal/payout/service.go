@@ -333,7 +333,40 @@ func (s *Service) Payout(ctx context.Context, appID int, id uuid.UUID) (model.Pa
 
 // Payouts returns one page of the app's payouts.
 func (s *Service) Payouts(ctx context.Context, appID int, page store.Page) ([]model.Payout, error) {
-	return listPayouts(ctx, s.db, appID, page)
+	return listPayouts(ctx, s.db, PayoutFilter{AppID: &appID}, page)
+}
+
+// StaffPayouts returns one page of every business's payouts matching f, newest first.
+func (s *Service) StaffPayouts(ctx context.Context, f PayoutFilter, page store.Page) ([]model.Payout, error) {
+	return listPayouts(ctx, s.db, f, page)
+}
+
+// StaffPayout returns one payout of any business.
+func (s *Service) StaffPayout(ctx context.Context, id uuid.UUID) (model.Payout, error) {
+	return payoutByID(ctx, s.db, id)
+}
+
+// StaffViews returns the given payouts of any businesses with their approvals and reserve signing progress, in the same order.
+func (s *Service) StaffViews(ctx context.Context, payouts []model.Payout) ([]StaffPayoutView, error) {
+	byApp := map[int][]model.Payout{}
+	for _, p := range payouts {
+		byApp[p.AppID] = append(byApp[p.AppID], p)
+	}
+	views := make(map[uuid.UUID]ApprovalView, len(payouts))
+	for appID, group := range byApp {
+		appViews, err := s.approvalViews(ctx, appID, group)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range appViews {
+			views[v.ID] = v
+		}
+	}
+	out := make([]StaffPayoutView, 0, len(payouts))
+	for _, p := range payouts {
+		out = append(out, StaffPayoutView{ApprovalView: views[p.ID], AppID: p.AppID})
+	}
+	return out, nil
 }
 
 // sourceAccount returns the treasury or fee revenue account the payout is paid from.
@@ -595,6 +628,7 @@ func (s *Service) approvalViews(ctx context.Context, appID int, payouts []model.
 			}
 		}
 		if proposal, ok := byPayout[p.ID]; ok {
+			view.ProposalID = &proposal.ProposalID
 			view.ProposalStatus = &proposal.Status
 			view.Threshold = proposal.Threshold
 			view.Signatures = signatures[proposal.ProposalID]
