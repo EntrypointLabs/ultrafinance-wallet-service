@@ -432,7 +432,7 @@ func SolanaModule(signer *SolanaTradeSigner) httpapi.Module {
 // @Failure  404 {object} httperror.Response "The customer has no live account on this venue at that address"
 // @Failure  409 {object} httperror.Response "request_id_reused: the request id was used for another message; conflict: the message was signed for another venue or account"
 // @Failure  422 {object} httperror.Response "solana_tx_refused: the transaction breaks the venue's rules; trade_refused: the order is outside the business's trading rules"
-// @Failure  423 {object} httperror.Response "Business paused, customer not active, or the account has an open reconciliation mismatch"
+// @Failure  423 {object} httperror.Response "Business paused (code signing_paused), customer not active (code customer_inactive), or the account has an open reconciliation mismatch (code signing_refused)"
 // @Failure  429 {object} httperror.Response "The business is signing too quickly, or another order for this customer is being signed; see Retry-After"
 // @Failure  503 {object} httperror.Response "The shared signing rate store is down (code unavailable), or the business's prediction venue switches cannot be read from vendoring (code prediction_venues_unavailable); nothing was signed"
 // @Security ServiceAuth

@@ -79,6 +79,25 @@ func (e RateLimitedError) Error() string {
 	return "signing: this business is signing trades too quickly"
 }
 
+// These are the codes a caller sees when an order breaks one of the business's limits.
+const (
+	CodeOrderAboveCap    = "order_above_cap"
+	CodeDailyTurnover    = "daily_turnover_exceeded"
+	CodePriceOutsideBand = "price_outside_band"
+)
+
+// LimitError refuses an order that breaks one of the business's limits, naming the limit by its code.
+type LimitError struct {
+	Code   string
+	Detail string
+}
+
+// Error says the trade is outside the business's rules and which limit it broke.
+func (e LimitError) Error() string { return fmt.Sprintf("%v: %s", ErrTradeRefused, e.Detail) }
+
+// Unwrap lets the refusal be matched as ErrTradeRefused.
+func (e LimitError) Unwrap() error { return ErrTradeRefused }
+
 // LeverageAboveCapError refuses an opening order while the account's leverage on a market is above the cap, naming both.
 type LeverageAboveCapError struct {
 	Asset   int
@@ -304,7 +323,7 @@ func openingNotional(orders []hyperliquid.TradeOrder) decimal.Decimal {
 // checkOrderCap refuses one order moving more USDC than the app's largest order.
 func checkOrderCap(notional decimal.Decimal, limits appLimits) error {
 	if notional.GreaterThan(limits.MaxOrderUSDC) {
-		return fmt.Errorf("%w: the order moves %s USDC, above this business's %s USDC cap", ErrTradeRefused, notional, limits.MaxOrderUSDC)
+		return LimitError{Code: CodeOrderAboveCap, Detail: fmt.Sprintf("the order moves %s USDC, above this business's %s USDC cap", notional, limits.MaxOrderUSDC)}
 	}
 	return nil
 }
@@ -330,8 +349,8 @@ func (l *TradeLimits) checkTurnover(ctx context.Context, appID int, customerID u
 		return fmt.Errorf("signing: read daily turnover: %w", err)
 	}
 	if past.Add(amount).GreaterThan(limits.MaxDailyTurnoverUSDC) {
-		return fmt.Errorf("%w: %s USDC more would take the customer's last 24 hours past this business's %s USDC daily turnover cap (%s USDC so far)",
-			ErrTradeRefused, amount, limits.MaxDailyTurnoverUSDC, past)
+		return LimitError{Code: CodeDailyTurnover, Detail: fmt.Sprintf("%s USDC more would take the customer's last 24 hours past this business's %s USDC daily turnover cap (%s USDC so far)",
+			amount, limits.MaxDailyTurnoverUSDC, past)}
 	}
 	return nil
 }
@@ -543,7 +562,7 @@ func checkOrder(o hyperliquid.TradeOrder, m hyperliquid.PerpMarket, rule marketR
 func inBand(price, ref decimal.Decimal, bandBps int, name, what string) error {
 	limit := ref.Mul(decimal.NewFromInt(int64(bandBps))).Div(decimal.NewFromInt(10_000))
 	if price.Sub(ref).Abs().GreaterThan(limit) {
-		return fmt.Errorf("%w: %s %s is more than %d bps from %s", ErrTradeRefused, name, what, bandBps, ref)
+		return LimitError{Code: CodePriceOutsideBand, Detail: fmt.Sprintf("%s %s is more than %d bps from %s", name, what, bandBps, ref)}
 	}
 	return nil
 }

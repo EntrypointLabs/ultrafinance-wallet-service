@@ -1125,6 +1125,22 @@ func TestTradeSigner(t *testing.T) {
 			require.ErrorAs(t, tradeError(cause), &he, cause.Error())
 			require.Equal(t, status, he.Status, cause.Error())
 		}
+		codes := map[error]string{
+			ErrSigningPaused:          CodeSigningPaused,
+			ErrCustomerNotActive:      CodeCustomerInactive,
+			ErrReconciliationMismatch: CodeSigningRefused,
+			ErrBuilderMissing:         CodeBuilderMissing,
+			LimitError{Code: CodeOrderAboveCap, Detail: "the order moves 9 USDC"}: CodeOrderAboveCap,
+			fmt.Errorf("%w: BTC is delisted", ErrTradeRefused):                    CodeTradeRefused,
+			ErrMarketDataUnavailable:                                              CodeMarketDataUnavailable,
+		}
+		for cause, code := range codes {
+			var coded *httperror.Error
+			require.ErrorAs(t, tradeError(cause), &coded, cause.Error())
+			require.Equal(t, code, coded.Code, cause.Error())
+			require.NotContains(t, coded.Message, "signing: ", cause.Error())
+			require.Equal(t, coded.Status >= http.StatusInternalServerError, coded.Public, cause.Error())
+		}
 		var he *httperror.Error
 		require.ErrorAs(t, tradeError(BuilderFeeMismatchError{Want: BuilderTerms{Address: "0xb", Fee: 5}}), &he)
 		require.Equal(t, CodeBuilderFee, he.Code)

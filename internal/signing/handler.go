@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/EntrypointLabs/ultrafinance-kit/auth"
 	"github.com/EntrypointLabs/ultrafinance-kit/httperror"
@@ -78,11 +79,11 @@ func TradeModule(signer *TradeSigner) httpapi.Module {
 // @Param    body body TradeSignBody true "Packed action and nonce"
 // @Success  200 {object} TradeSignView
 // @Failure  409 {object} httperror.Response "Nonce already used for a different action"
-// @Failure  422 {object} httperror.Response "Not a trading action, a bad nonce, or outside the business's trading rules (code trade_refused); code leverage_above_cap with X-Leverage-Asset and X-Leverage-Cap when the account's leverage must be lowered first; code builder_fee_mismatch with X-Builder-Address and X-Builder-Fee (both absent when the order must carry no builder) when the order's builder fee is not the customer's"
+// @Failure  422 {object} httperror.Response "Not a trading action, a bad nonce, or outside the business's trading rules (code trade_refused, or order_above_cap, daily_turnover_exceeded or price_outside_band for those limits); code leverage_above_cap with X-Leverage-Asset and X-Leverage-Cap when the account's leverage must be lowered first; code builder_fee_mismatch with X-Builder-Address and X-Builder-Fee (both absent when the order must carry no builder) when the order's builder fee is not the customer's"
 // @Failure  429 {object} httperror.Response "The business is signing too quickly, or another order for this customer is being signed; see Retry-After"
 // @Failure  503 {object} httperror.Response "Venue prices or leverage could not be read (code market_data_unavailable), or the shared signing rate store is down (code unavailable); nothing was signed"
 // @Failure  403 {object} httperror.Response "Service token lacks the hyperliquid:sign scope"
-// @Failure  423 {object} httperror.Response "Business paused, customer not active, or the account has an open reconciliation mismatch"
+// @Failure  423 {object} httperror.Response "Business paused (code signing_paused), customer not active (code customer_inactive), or the account has an open reconciliation mismatch (code signing_refused)"
 // @Security ServiceAuth
 // @Router   /internal/v1/apps/{app_id}/customers/{id}/hyperliquid/sign [post]
 func (h tradeHandler) sign(c *gin.Context) {
@@ -187,31 +188,53 @@ func serviceCaller(c *gin.Context) string {
 	return callerSystem
 }
 
-// tradeError turns a refusal from the trade signer into the HTTP error the caller sees.
+// These are the codes of a refused trade signature that is not about the order itself.
+const (
+	CodeTradeRefused          = "trade_refused"
+	CodeSigningPaused         = "signing_paused"
+	CodeCustomerInactive      = "customer_inactive"
+	CodeSigningRefused        = "signing_refused"
+	CodeMarketDataUnavailable = "market_data_unavailable"
+	CodeUnavailable           = "unavailable"
+)
+
+// plain returns an error's text without this package's prefix, as a caller reads it.
+func plain(err error) string {
+	return strings.ReplaceAll(err.Error(), "signing: ", "")
+}
+
+// tradeError turns a refusal from the trade signer into the HTTP error the caller sees, each with its own stable code and a message that names nothing internal.
 func tradeError(err error) error {
+	limit, isLimit := errors.AsType[LimitError](err)
 	switch {
 	case errors.Is(err, hyperliquid.ErrNotTradeAction), errors.Is(err, hyperliquid.ErrBadTradeNonce):
 		return httperror.Unprocessable(err.Error()).Wrap(err)
 	case errors.Is(err, ErrBuilderFee):
-		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderFee, err.Error()).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderFee, plain(err)).Wrap(err)
 	case errors.Is(err, ErrBuilderMissing):
-		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderMissing, ErrBuilderMissing.Error()).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, CodeBuilderMissing, plain(ErrBuilderMissing)).Wrap(err)
 	case errors.As(err, new(LeverageAboveCapError)):
-		return httperror.New(http.StatusUnprocessableEntity, CodeLeverageAboveCap, err.Error()).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, CodeLeverageAboveCap, plain(err)).Wrap(err)
+	case isLimit:
+		return httperror.New(http.StatusUnprocessableEntity, limit.Code, plain(err)).Wrap(err)
 	case errors.Is(err, ErrTradeRefused):
-		return httperror.New(http.StatusUnprocessableEntity, "trade_refused", err.Error()).Wrap(err)
+		return httperror.New(http.StatusUnprocessableEntity, CodeTradeRefused, plain(err)).Wrap(err)
 	case errors.Is(err, ErrMarketDataUnavailable):
-		return httperror.New(http.StatusServiceUnavailable, "market_data_unavailable", err.Error()).Wrap(err)
+		return httperror.Unavailable(CodeMarketDataUnavailable, plain(ErrMarketDataUnavailable)).Wrap(err)
 	case errors.Is(err, ErrPredictionVenuesUnavailable):
-		return httperror.New(http.StatusServiceUnavailable, CodePredictionVenuesUnavailable, err.Error()).Wrap(err)
+		return httperror.Unavailable(CodePredictionVenuesUnavailable, plain(ErrPredictionVenuesUnavailable)).Wrap(err)
 	case errors.Is(err, ErrRateStoreUnavailable):
-		return httperror.New(http.StatusServiceUnavailable, "unavailable", ErrRateStoreUnavailable.Error()).Wrap(err)
+		return httperror.Unavailable(CodeUnavailable, plain(ErrRateStoreUnavailable)).Wrap(err)
 	case errors.As(err, new(RateLimitedError)), errors.Is(err, ErrTurnoverBusy):
-		return httperror.New(http.StatusTooManyRequests, middleware.CodeRateLimited, err.Error()).Wrap(err)
+		return httperror.New(http.StatusTooManyRequests, middleware.CodeRateLimited, plain(err)).Wrap(err)
 	case errors.Is(err, providercall.ErrKeyReused):
 		return httperror.Conflict("this nonce was already signed for a different action").Wrap(err)
-	case errors.Is(err, ErrSigningPaused), errors.Is(err, ErrCustomerNotActive), errors.Is(err, ErrReconciliationMismatch):
-		return httperror.New(http.StatusLocked, "signing_refused", err.Error()).Wrap(err)
+	case errors.Is(err, ErrSigningPaused):
+		return httperror.New(http.StatusLocked, CodeSigningPaused, "trading is paused for this business").Wrap(err)
+	case errors.Is(err, ErrCustomerNotActive):
+		return httperror.New(http.StatusLocked, CodeCustomerInactive, "this customer is not active, so nothing is signed for them").Wrap(err)
+	case errors.Is(err, ErrReconciliationMismatch):
+		return httperror.New(http.StatusLocked, CodeSigningRefused, "signing is on hold for this wallet while its balance is being checked").Wrap(err)
 	case errors.Is(err, ErrNoTradingAccount):
 		return httperror.NotFound("the customer has no live account on this venue").Wrap(err)
 	}
