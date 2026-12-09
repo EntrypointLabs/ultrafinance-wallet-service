@@ -3653,6 +3653,69 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/apps/{app_id}/customer-figures": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console's customer list. For each named customer of this business, in the order given: allocated (what the business allocated), venue (what sits in their venue accounts) and volume_30d (USDC traded in the last 30 days from the recorded fills and swaps, null when a fill settled before fills recorded what they traded). Amounts are USDC base units; an unknown customer gets zeros. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Customers' balances and volume (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Customer ids, 1 to 200, repeated",
+                        "name": "customer_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-allocation_CustomerFigures"
+                        }
+                    },
+                    "400": {
+                        "description": "No customer id, more than 200, or one that is not an id",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/apps/{app_id}/customer-wallets": {
             "get": {
                 "security": [
@@ -3910,6 +3973,109 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "The shared signing rate store is down (code unavailable), or the business's prediction venue switches cannot be read from vendoring (code prediction_venues_unavailable); nothing was signed",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/deposit-addresses": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same response as GET /v1/treasury/deposit-addresses. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List a business's deposit addresses (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/provisioning.DepositAddressList"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same as POST /v1/treasury/deposit-addresses: makes the missing USDC deposit addresses and returns them all, and is safe to repeat. Answers 503 not_configured while the platform wallets are not set up. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write and an Idempotency-Key.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Create a business's deposit addresses (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Retry key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/provisioning.DepositAddressList"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "The platform wallets are not set up yet (code not_configured)",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4398,6 +4564,99 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Makes a payout for the console user in requested_by exactly as POST /v1/payouts does, in USDC on a USDC destination's chain when asset_id is left out: the destination must be active, the amount and fee are held at once, the business's approval policy can hold it for its people's approval (the requester cannot approve their own), and a reserve payout waits for the signers. The same Idempotency-Key returns the same payout. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Create a payout (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unique key that makes the request safe to retry",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Destination, source, asset, amount and the console user who asked for it",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/payout.servicePayoutRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Replay of an earlier request",
+                        "schema": {
+                            "$ref": "#/definitions/payout.PayoutView"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/payout.PayoutView"
+                        }
+                    },
+                    "400": {
+                        "description": "Missing Idempotency-Key or invalid body",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "402": {
+                        "description": "Treasury or fee revenue too small",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:write",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business or destination",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflicts with the current state",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "422": {
+                        "description": "Not allowed in the current state, or requested_by is not a console user",
                         "schema": {
                             "$ref": "#/definitions/httperror.Response"
                         }
@@ -4899,6 +5158,200 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/staffledger.treasuryReply"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/treasury/activity": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. The ledger transactions that changed the business's treasury, fee revenue or held-for-payout balances, newest first: deposits, allocations, deallocations, payouts, fees and other changes such as referral rewards and reversals. Each row says how much it added to each balance, negative when it took from it, in base units of unit. type narrows to one kind of activity; from and to narrow to a window on when it took effect. Read-only. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Treasury activity of a business (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "deposit",
+                            "allocation",
+                            "deallocation",
+                            "payout",
+                            "fee",
+                            "other"
+                        ],
+                        "type": "string",
+                        "description": "Only this kind of activity",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only activity at or after this time, RFC 3339",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only activity before this time, RFC 3339",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-staffledger_treasuryActivityView"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid type, time or paging value",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/unattributed": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console. Same paging and response as GET /v1/treasury/unattributed. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List a business's unattributed transfers (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 200",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "The next value of the previous page",
+                        "name": "after",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpapi.List-deposit_UnattributedView"
+                        }
+                    },
+                    "403": {
+                        "description": "Token is not the vendoring service's or lacks wallet:read",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "No such business",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/apps/{app_id}/webhook-samples": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "For the vendoring console's test sends. A realistic data payload for every webhook event this service sends, keyed by event type and built by the same code as the real events, with made-up ids and amounts. Read-only. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Sample webhook payloads (service)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Business id",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/eventsample.Samples"
                         }
                     },
                     "403": {
@@ -6391,6 +6844,23 @@ const docTemplate = `{
                 }
             }
         },
+        "allocation.CustomerFigures": {
+            "type": "object",
+            "properties": {
+                "allocated": {
+                    "type": "string"
+                },
+                "customer_id": {
+                    "type": "string"
+                },
+                "venue": {
+                    "type": "string"
+                },
+                "volume_30d": {
+                    "type": "string"
+                }
+            }
+        },
         "builderfee.Sweep": {
             "type": "object",
             "properties": {
@@ -6554,6 +7024,29 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "tx_hash": {
+                    "type": "string"
+                }
+            }
+        },
+        "eventsample.Samples": {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "httpapi.List-allocation_CustomerFigures": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/allocation.CustomerFigures"
+                    }
+                },
+                "next": {
                     "type": "string"
                 }
             }
@@ -6803,6 +7296,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/staffledger.transactionView"
+                    }
+                },
+                "next": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpapi.List-staffledger_treasuryActivityView": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/staffledger.treasuryActivityView"
                     }
                 },
                 "next": {
@@ -7295,6 +7802,36 @@ const docTemplate = `{
                 },
                 "requested_by": {
                     "type": "string"
+                }
+            }
+        },
+        "payout.servicePayoutRequest": {
+            "type": "object",
+            "required": [
+                "destination_id",
+                "requested_by",
+                "source"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "asset_id": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "destination_id": {
+                    "type": "string"
+                },
+                "requested_by": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string",
+                    "enum": [
+                        "treasury",
+                        "fee_revenue"
+                    ]
                 }
             }
         },
@@ -8972,6 +9509,52 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "payout_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "staffledger.treasuryActivityView": {
+            "type": "object",
+            "properties": {
+                "customer_id": {
+                    "type": "string"
+                },
+                "effective_at": {
+                    "type": "string"
+                },
+                "fee_revenue": {
+                    "type": "string"
+                },
+                "held_for_payouts": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "movement_id": {
+                    "type": "string"
+                },
+                "payout_id": {
+                    "type": "string"
+                },
+                "treasury": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "deposit",
+                        "allocation",
+                        "deallocation",
+                        "payout",
+                        "fee",
+                        "other"
+                    ]
+                },
+                "unit": {
                     "type": "string"
                 }
             }

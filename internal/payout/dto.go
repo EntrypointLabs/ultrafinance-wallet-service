@@ -186,5 +186,15 @@ func SampleEvents() map[string]any {
 	failed := done
 	code := failureMovementError
 	failed.ID, failed.Status, failed.CompletedAt, failed.FailureCode = uuid.New(), statusFailed, nil, &code
-	return map[string]any{TopicCompleted: payoutView(done), TopicFailed: payoutView(failed)}
+	waiting := done
+	waiting.ID, waiting.Status, waiting.CompletedAt, waiting.ApprovalsRequired = uuid.New(), statusRequested, nil, 2
+	approved := waiting
+	approved.ApprovedAt = &now
+	rejected := waiting
+	rejectedCode := failureDeclined
+	rejected.Status, rejected.FailureCode = statusCancelled, &rejectedCode
+	return map[string]any{
+		TopicCompleted: payoutView(done), TopicFailed: payoutView(failed),
+		TopicApprovalRequested: payoutView(waiting), TopicApproved: payoutView(approved), TopicRejected: payoutView(rejected),
+	}
 }

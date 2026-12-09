@@ -24,6 +24,17 @@ definitions:
       venue:
         type: string
     type: object
+  allocation.CustomerFigures:
+    properties:
+      allocated:
+        type: string
+      customer_id:
+        type: string
+      venue:
+        type: string
+      volume_30d:
+        type: string
+    type: object
   builderfee.Sweep:
     properties:
       amount:
@@ -133,6 +144,21 @@ definitions:
       token_address:
         type: string
       tx_hash:
+        type: string
+    type: object
+  eventsample.Samples:
+    properties:
+      events:
+        additionalProperties: {}
+        type: object
+    type: object
+  httpapi.List-allocation_CustomerFigures:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/allocation.CustomerFigures'
+        type: array
+      next:
         type: string
     type: object
   httpapi.List-builderfee_Sweep:
@@ -293,6 +319,15 @@ definitions:
       items:
         items:
           $ref: '#/definitions/staffledger.transactionView'
+        type: array
+      next:
+        type: string
+    type: object
+  httpapi.List-staffledger_treasuryActivityView:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/staffledger.treasuryActivityView'
         type: array
       next:
         type: string
@@ -622,6 +657,27 @@ definitions:
     - kind
     - label
     - requested_by
+    type: object
+  payout.servicePayoutRequest:
+    properties:
+      amount:
+        type: string
+      asset_id:
+        minimum: 1
+        type: integer
+      destination_id:
+        type: string
+      requested_by:
+        type: string
+      source:
+        enum:
+        - treasury
+        - fee_revenue
+        type: string
+    required:
+    - destination_id
+    - requested_by
+    - source
     type: object
   platformsetup.AddSignerRequest:
     properties:
@@ -1751,6 +1807,38 @@ definitions:
       movement_id:
         type: string
       payout_id:
+        type: string
+    type: object
+  staffledger.treasuryActivityView:
+    properties:
+      customer_id:
+        type: string
+      effective_at:
+        type: string
+      fee_revenue:
+        type: string
+      held_for_payouts:
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      movement_id:
+        type: string
+      payout_id:
+        type: string
+      treasury:
+        type: string
+      type:
+        enum:
+        - deposit
+        - allocation
+        - deallocation
+        - payout
+        - fee
+        - other
+        type: string
+      unit:
         type: string
     type: object
   staffledger.treasuryReply:
@@ -4200,6 +4288,53 @@ paths:
       summary: Find the customer behind a wallet address
       tags:
       - internal
+  /internal/v1/apps/{app_id}/customer-figures:
+    get:
+      description: 'For the vendoring console''s customer list. For each named customer
+        of this business, in the order given: allocated (what the business allocated),
+        venue (what sits in their venue accounts) and volume_30d (USDC traded in the
+        last 30 days from the recorded fills and swaps, null when a fill settled before
+        fills recorded what they traded). Amounts are USDC base units; an unknown
+        customer gets zeros. Needs a token from the vendoring service (VENDORING_ISSUER)
+        with wallet:read.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - collectionFormat: multi
+        description: Customer ids, 1 to 200, repeated
+        in: query
+        items:
+          type: string
+        name: customer_id
+        required: true
+        type: array
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-allocation_CustomerFigures'
+        "400":
+          description: No customer id, more than 200, or one that is not an id
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Customers' balances and volume (service)
+      tags:
+      - internal
   /internal/v1/apps/{app_id}/customer-wallets:
     get:
       description: For the vendoring service, which adds them to its customer responses
@@ -4419,6 +4554,77 @@ paths:
       security:
       - ServiceAuth: []
       summary: Sign a customer's Solana venue transaction
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/deposit-addresses:
+    get:
+      description: For the vendoring console. Same response as GET /v1/treasury/deposit-addresses.
+        Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/provisioning.DepositAddressList'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: List a business's deposit addresses (service)
+      tags:
+      - internal
+    post:
+      description: 'For the vendoring console. Same as POST /v1/treasury/deposit-addresses:
+        makes the missing USDC deposit addresses and returns them all, and is safe
+        to repeat. Answers 503 not_configured while the platform wallets are not set
+        up. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:write
+        and an Idempotency-Key.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Retry key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/provisioning.DepositAddressList'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "503":
+          description: The platform wallets are not set up yet (code not_configured)
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Create a business's deposit addresses (service)
       tags:
       - internal
   /internal/v1/apps/{app_id}/networks:
@@ -4765,6 +4971,76 @@ paths:
       security:
       - ServiceAuth: []
       summary: List a business's payouts (service)
+      tags:
+      - internal
+    post:
+      consumes:
+      - application/json
+      description: 'For the vendoring console. Makes a payout for the console user
+        in requested_by exactly as POST /v1/payouts does, in USDC on a USDC destination''s
+        chain when asset_id is left out: the destination must be active, the amount
+        and fee are held at once, the business''s approval policy can hold it for
+        its people''s approval (the requester cannot approve their own), and a reserve
+        payout waits for the signers. The same Idempotency-Key returns the same payout.
+        Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read
+        and wallet:write.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Unique key that makes the request safe to retry
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Destination, source, asset, amount and the console user who asked
+          for it
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/payout.servicePayoutRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Replay of an earlier request
+          schema:
+            $ref: '#/definitions/payout.PayoutView'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/payout.PayoutView'
+        "400":
+          description: Missing Idempotency-Key or invalid body
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "402":
+          description: Treasury or fee revenue too small
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:write
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business or destination
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "409":
+          description: Conflicts with the current state
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "422":
+          description: Not allowed in the current state, or requested_by is not a
+            console user
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Create a payout (service)
       tags:
       - internal
   /internal/v1/apps/{app_id}/payouts/{id}/approve:
@@ -5123,6 +5399,143 @@ paths:
       security:
       - ServiceAuth: []
       summary: Treasury balances of a business (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/treasury/activity:
+    get:
+      description: 'For the vendoring console. The ledger transactions that changed
+        the business''s treasury, fee revenue or held-for-payout balances, newest
+        first: deposits, allocations, deallocations, payouts, fees and other changes
+        such as referral rewards and reversals. Each row says how much it added to
+        each balance, negative when it took from it, in base units of unit. type narrows
+        to one kind of activity; from and to narrow to a window on when it took effect.
+        Read-only. Needs a token from the vendoring service (VENDORING_ISSUER) with
+        wallet:read.'
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Only this kind of activity
+        enum:
+        - deposit
+        - allocation
+        - deallocation
+        - payout
+        - fee
+        - other
+        in: query
+        name: type
+        type: string
+      - description: Only activity at or after this time, RFC 3339
+        in: query
+        name: from
+        type: string
+      - description: Only activity before this time, RFC 3339
+        in: query
+        name: to
+        type: string
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-staffledger_treasuryActivityView'
+        "400":
+          description: Invalid type, time or paging value
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Treasury activity of a business (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/unattributed:
+    get:
+      description: For the vendoring console. Same paging and response as GET /v1/treasury/unattributed.
+        Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      - description: Page size, 1 to 200
+        in: query
+        name: limit
+        type: integer
+      - description: The next value of the previous page
+        in: query
+        name: after
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpapi.List-deposit_UnattributedView'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: List a business's unattributed transfers (service)
+      tags:
+      - internal
+  /internal/v1/apps/{app_id}/webhook-samples:
+    get:
+      description: For the vendoring console's test sends. A realistic data payload
+        for every webhook event this service sends, keyed by event type and built
+        by the same code as the real events, with made-up ids and amounts. Read-only.
+        Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read.
+      parameters:
+      - description: Business id
+        in: path
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/eventsample.Samples'
+        "403":
+          description: Token is not the vendoring service's or lacks wallet:read
+          schema:
+            $ref: '#/definitions/httperror.Response'
+        "404":
+          description: No such business
+          schema:
+            $ref: '#/definitions/httperror.Response'
+      security:
+      - ServiceAuth: []
+      summary: Sample webhook payloads (service)
       tags:
       - internal
   /internal/v1/hyperliquid/accounts/{address}:

@@ -20,7 +20,7 @@ func TestEverySentEventHasASample(t *testing.T) {
 		deposit.TopicCredited, deposit.TopicUnattributed,
 		allocation.TopicAllocationCompleted, allocation.TopicAllocationFailed,
 		allocation.TopicDeallocationCompleted, allocation.TopicDeallocationFailed,
-		payout.TopicCompleted, payout.TopicFailed,
+		payout.TopicCompleted, payout.TopicFailed, payout.TopicApprovalRequested, payout.TopicApproved, payout.TopicRejected,
 		referral.TopicDue, referral.TopicPaid, referral.TopicCancelled, referral.TopicUnfunded,
 	}
 	require.Len(t, all, len(topics))
