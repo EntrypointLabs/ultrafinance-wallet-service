@@ -282,7 +282,7 @@ func (e *Executor) send(ctx context.Context, r route, plan legPlan, leg model.Mo
 	}
 	res, err := e.db.NewUpdate().Table("movement_leg").
 		Set("tx_hash = ?", signed.TxHash).Set("nonce = coalesce(?, nonce)", signed.Nonce).
-		Set("solana_event_account = coalesce(?, solana_event_account)", nullable(signed.EventAccount)).Set("updated_at = now()").
+		Set("solana_event_account = coalesce(?, solana_event_account)", ledger.Nullable(signed.EventAccount)).Set("updated_at = now()").
 		Where("id = ?", leg.ID).Where("status = ?", LegSigning).Where("tx_hash is null").Exec(ctx)
 	if err != nil {
 		return false, fmt.Errorf("transit: store hash of leg %s: %w", leg.ID, err)
@@ -528,8 +528,8 @@ func (e *Executor) confirm(ctx context.Context, r route, plan legPlan, leg model
 		}
 		res, err := tx.NewUpdate().Table("movement_leg").
 			Set("status = ?", LegConfirmed).Set("confirmed_at = now()").Set("updated_at = now()").
-			Set("tx_hash = coalesce(?, tx_hash)", nullable(out.TxHash)).
-			Set("cctp_message_hash = coalesce(?, cctp_message_hash)", nullable(out.MessageHash)).
+			Set("tx_hash = coalesce(?, tx_hash)", ledger.Nullable(out.TxHash)).
+			Set("cctp_message_hash = coalesce(?, cctp_message_hash)", ledger.Nullable(out.MessageHash)).
 			Set("fee_asset_id = ?", fee.assetID).Set("fee_amount = ?", fee.amount).
 			Where("id = ?", id).Where("status in (?)", bun.List([]string{LegSigning, LegBroadcast})).Exec(ctx)
 		if err != nil {
@@ -690,7 +690,7 @@ func setLeg(ctx context.Context, db bun.IDB, id uuid.UUID, status, reason string
 
 // closeLeg moves a leg to a closing state with a reason and, when it reached the chain, the gas it paid.
 func closeLeg(ctx context.Context, db bun.IDB, id uuid.UUID, status, reason string, fee gasPaid) error {
-	q := db.NewUpdate().Table("movement_leg").Set("status = ?", status).Set("error = ?", nullable(reason)).Set("updated_at = now()").
+	q := db.NewUpdate().Table("movement_leg").Set("status = ?", status).Set("error = ?", ledger.Nullable(reason)).Set("updated_at = now()").
 		Where("id = ?", id).Where("status in (?)", bun.List([]string{LegPending, LegSigning, LegBroadcast}))
 	if fee.amount != nil {
 		q = q.Set("fee_asset_id = ?", fee.assetID).Set("fee_amount = ?", fee.amount)
@@ -729,14 +729,6 @@ func (e *Executor) noteError(ctx context.Context, id uuid.UUID, cause error) {
 	if err != nil {
 		e.log.Warn("transit: record leg error", zap.Stringer("leg_id", id), zap.Error(err))
 	}
-}
-
-// nullable turns an empty string into a null.
-func nullable(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 // closeIntent records the chain's final word on a leg's intent, so one left unknown by a failed broadcast is settled.

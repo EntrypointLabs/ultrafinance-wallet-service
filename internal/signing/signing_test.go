@@ -843,11 +843,24 @@ type fakeMarkets struct {
 	err      error
 }
 
-// PerpMarkets returns the canned market list or error.
-func (f *fakeMarkets) PerpMarkets(context.Context) ([]hyperliquid.PerpMarket, error) {
+// PerpDexs returns Hyperliquid's own exchange and the builder exchange xyz at index 1, or the canned error.
+func (f *fakeMarkets) PerpDexs(context.Context) ([]hyperliquid.PerpDex, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.markets, f.err
+	return []hyperliquid.PerpDex{{Index: 0}, {Index: 1, Name: "xyz"}}, f.err
+}
+
+// PerpMarkets returns the canned markets of one exchange or error.
+func (f *fakeMarkets) PerpMarkets(_ context.Context, dex hyperliquid.PerpDex) ([]hyperliquid.PerpMarket, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []hyperliquid.PerpMarket
+	for _, m := range f.markets {
+		if hyperliquid.PerpDexIndex(m.Asset) == dex.Index {
+			out = append(out, m)
+		}
+	}
+	return out, f.err
 }
 
 // ActiveLeverage returns the canned leverage or error.
@@ -864,12 +877,14 @@ func (f *fakeMarkets) OrderStatus(_ context.Context, _, oid string) (hyperliquid
 	return f.orders[oid], f.err
 }
 
-// newMarkets returns fake markets: asset 0 BTC (venue cap 50, mid 100), 1 ETH (cap 25, mid 2000) and 2 OLD, delisted.
+// newMarkets returns fake markets: asset 0 BTC (venue cap 50, mid 100), 1 ETH (cap 25, mid 2000), 2 OLD, delisted,
+// and the builder perpetual xyz:TSLA (asset 110001, cap 10, mid 400).
 func newMarkets() *fakeMarkets {
 	return &fakeMarkets{leverage: 3, markets: []hyperliquid.PerpMarket{
 		{Asset: 0, Name: "BTC", MaxLeverage: 50, Mid: decimal.NewFromInt(100)},
 		{Asset: 1, Name: "ETH", MaxLeverage: 25, Mid: decimal.NewFromInt(2000)},
 		{Asset: 2, Name: "OLD", MaxLeverage: 3, Delisted: true, Mid: decimal.NewFromInt(1)},
+		{Asset: 110_001, Name: "xyz:TSLA", MaxLeverage: 10, Mid: decimal.NewFromInt(400)},
 	}}
 }
 
@@ -1246,6 +1261,19 @@ func TestTradeLimits(t *testing.T) {
 		require.ErrorIs(t, check(packOrders(t, testWire{Asset: 2, Price: "1", Size: "1", ReduceOnly: true, OrderType: map[string]any{"limit": map[string]any{"tif": "Gtc"}}})), ErrTradeRefused, "delisted by the venue")
 		require.ErrorIs(t, check(packOrders(t, limitOrder(10_001, true, "1"))), ErrTradeRefused, "spot")
 		require.ErrorIs(t, check(packOrders(t, limitOrder(99, true, "1"))), ErrTradeRefused, "unknown asset")
+	})
+	t.Run("builder perpetuals", func(t *testing.T) {
+		tsla := packOrders(t, limitOrder(110_001, true, "400"))
+		require.ErrorIs(t, check(tsla), ErrTradeRefused, "xyz:TSLA not listed for the business")
+		f.listMarket(app, "xyz:TSLA", "listed", nil, false, nil)
+		require.ErrorIs(t, check(tsla), ErrTradeRefused, "xyz:TSLA listed but switched off for the business")
+		f.listMarket(app, "xyz:TSLA", "listed", nil, true, nil)
+		require.NoError(t, check(tsla))
+		require.NoError(t, check(packLeverage(t, 110_001, 5)))
+		require.ErrorIs(t, check(packLeverage(t, 110_001, 11)), ErrTradeRefused, "the builder market's venue cap of 10")
+		require.ErrorIs(t, check(packOrders(t, limitOrder(110_001, true, "500"))), ErrTradeRefused, "outside the band around its mid")
+		require.ErrorIs(t, check(packOrders(t, limitOrder(110_002, true, "1"))), ErrTradeRefused, "unknown market on a known builder exchange")
+		require.ErrorIs(t, check(packOrders(t, limitOrder(120_000, true, "1"))), ErrTradeRefused, "unknown builder exchange")
 	})
 	t.Run("no venue data", func(t *testing.T) {
 		down := &fakeMarkets{err: errors.New("hyperliquid down")}

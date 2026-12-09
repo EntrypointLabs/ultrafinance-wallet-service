@@ -21,6 +21,7 @@ import (
 
 	sol "github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
@@ -41,6 +42,9 @@ var worldPrograms = []sol.PublicKey{
 	sol.MustPublicKeyFromBase58("DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH"),
 }
 
+// pmPrograms is the Jupiter prediction market program, as SOLANA_VENUE_PROGRAMS_JUPITER_PM names it by default.
+var pmPrograms = []sol.PublicKey{sol.MustPublicKeyFromBase58("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp")}
+
 // fakeVenue serves the same history for every account, from the start time asked for.
 type fakeVenue struct {
 	at int64
@@ -49,8 +53,8 @@ type fakeVenue struct {
 // Fills returns three fills: a profit with a fee, a loss with a rebate, and a spot fill whose fee is not USDC.
 func (f *fakeVenue) Fills(_ context.Context, _ string, start, _ time.Time) ([]hyperliquid.Fill, error) {
 	return since(start, []hyperliquid.Fill{
-		{Tid: 1, Time: f.at + 1000, Coin: "ETH", Sz: "0.5", Px: "3000.25", ClosedPnl: "3.5", Fee: "0.25", FeeToken: "USDC"},
-		{Tid: 2, Time: f.at + 2000, Coin: "ETH", Sz: "1", Px: "2", ClosedPnl: "-1.25", Fee: "-0.01", FeeToken: "USDC"},
+		{Tid: 1, Time: f.at + 1000, Coin: "ETH", Sz: "0.5", Px: "3000.25", Side: "A", Oid: 77, ClosedPnl: "3.5", Fee: "0.25", FeeToken: "USDC"},
+		{Tid: 2, Time: f.at + 2000, Coin: "ETH", Sz: "1", Px: "2", Side: "B", ClosedPnl: "-1.25", Fee: "-0.01", FeeToken: "USDC"},
 		{Tid: 3, Time: f.at + 3000, Coin: "PURR/USDC", Sz: "10", Px: "0.1", ClosedPnl: "0.0", Fee: "0.1", FeeToken: "PURR"},
 	}, func(x hyperliquid.Fill) int64 { return x.Time }), nil
 }
@@ -190,6 +194,23 @@ func TestReplicasPostEachEventOnce(t *testing.T) {
 	require.NoError(t, d.Admin.NewSelect().Table("venue_fill").Column("notional").
 		Where("venue_account_id = ?", first.ID).OrderExpr("filled_at").Scan(ctx, &notional))
 	require.Equal(t, []string{"1500125000", "2000000", "1000000"}, notional)
+	feed, err := settlement.Fills(ctx, d.App, "hyperliquid", strings.ToUpper(first.AccountAddress), 2)
+	require.NoError(t, err)
+	require.Len(t, feed, 2, "newest first, up to the limit, the address matched ignoring case")
+	require.Equal(t, "PURR/USDC", feed[0].Symbol)
+	require.Equal(t, "", feed[0].Fee, "a fee not paid in USDC is not shown")
+	require.Equal(t, settlement.VenueFillView{
+		Venue: "hyperliquid", Symbol: "ETH", Side: "buy", Size: "1", Price: "2", Fee: "-0.01",
+		TradeID: "hl:fill:2:" + first.AccountAddress, FilledAt: feed[1].FilledAt,
+	}, feed[1])
+	all, err := settlement.Fills(ctx, d.App, "hyperliquid", first.AccountAddress, 100)
+	require.NoError(t, err)
+	require.Equal(t, "sell", all[2].Side)
+	require.Equal(t, "77", all[2].OrderID)
+	require.Equal(t, "0.25", all[2].Fee)
+	none, err := settlement.Fills(ctx, d.App, "phoenix", first.AccountAddress, 100)
+	require.NoError(t, err)
+	require.Empty(t, none, "the address on another venue has no fills")
 	testdb.LedgerBalanced(t, d)
 }
 
@@ -573,11 +594,20 @@ func TestSolanaSwapsHoldAtCostAndReconcileWithChain(t *testing.T) {
 	chain.do(signature("cash-for-yes"), world, change(owner, cash, -4*usdc), change(owner, yes, 8*usdc))
 	chain.do(signature("yes-lost"), world, change(owner, yes, -8*usdc))
 	chain.do(signature("sell-rest-bonk"), nil, change(owner, bonk, -50_000_000), change(owner, usdcMint, 3*usdc))
+	chain.do(signature("pm-order"), []string{pmPrograms[0].String()}, change(owner, sol.NewWallet().PublicKey().String(), 5))
+	chain.txs[1].Changes[1].Decimals = 5
+	signed := model.SignatureRecord{
+		AttemptID: uuid.New(), AppID: &jup.AppID, CustomerID: &jup.CustomerID, WalletAddress: &owner, WalletKind: "customer",
+		Purpose: "trade", Outcome: "signed", RequestHash: make([]byte, 32), Signature: ledger.Ptr(signature("buy-bonk")),
+		Caller: "routing", Summary: json.RawMessage(`{"venue":"jupiter","market":"BONK/USDC"}`),
+	}
+	_, err := d.App.NewInsert().Model(&signed).ExcludeColumn("seq", "id", "occurred_at").Exec(ctx)
+	require.NoError(t, err)
 	settle := func() {
 		var wg sync.WaitGroup
 		for range 3 {
 			w := settlement.New(d.App.DB, &fakeVenue{}, testdb.ChainHyperCore, zap.NewNop()).
-				WithSolana(chain, testdb.ChainSolana, worldPrograms)
+				WithSolana(chain, testdb.ChainSolana, worldPrograms, pmPrograms)
 			wg.Go(func() {
 				_, err := w.RunOnce(ctx)
 				require.NoError(t, err)
@@ -605,7 +635,20 @@ func TestSolanaSwapsHoldAtCostAndReconcileWithChain(t *testing.T) {
 	require.Equal(t, 2, count(ledger.KindBusinessFee))
 	trades, err := d.Admin.NewSelect().Table("solana_trade").Where("customer_id = ?", jup.CustomerID).Count(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 6, trades, "the funding moved no token")
+	require.EqualValues(t, 6, trades, "the funding moved no token and the prediction market order is left to its own stream")
+	bought, err := settlement.Fills(ctx, d.App, "jupiter", owner, 100)
+	require.NoError(t, err)
+	require.Len(t, bought, 4, "every Jupiter trade, newest first")
+	require.Equal(t, settlement.VenueFillView{
+		Venue: "jupiter", Symbol: "BONK/USDC", Side: "buy", Size: "1000", Price: "0.01", Fee: "0.1",
+		OrderID: signature("buy-bonk"), TradeID: "sol:" + signature("buy-bonk") + ":" + owner, FilledAt: bought[3].FilledAt,
+	}, bought[3], "the signed order's market, whole tokens, the price before our fee")
+	require.Equal(t, bonk, bought[0].Symbol, "no signed order names the market, so the mint")
+	require.Equal(t, "sell", bought[0].Side)
+	require.Equal(t, "0.00000006", bought[0].Price, "3 USDC for 50000000 tokens of no decimals")
+	worldFills, err := settlement.Fills(ctx, d.App, "world", owner, 100)
+	require.NoError(t, err)
+	require.Len(t, worldFills, 2, "World trades are recorded on the World account")
 
 	customer := jup.CustomerID
 	balance := balanceOf(t, d, ledger.AccountCustomerBalance, "customer_id = ?", customer)
@@ -872,6 +915,131 @@ func TestReadTransactionReadsTokenChanges(t *testing.T) {
 	require.Equal(t, "-4000000", got.Changes[0].Delta.String())
 	require.Equal(t, outcome.String(), got.Changes[1].Mint)
 	require.Equal(t, "8000000", got.Changes[1].Delta.String())
+	require.Equal(t, uint8(6), got.Changes[1].Decimals)
+}
+
+// fakePredictions serves the same prediction market history for every account, from the time asked for.
+type fakePredictions struct {
+	events []settlement.PredictionEvent
+}
+
+// History returns the events at or after since.
+func (f *fakePredictions) History(_ context.Context, _ string, since time.Time) ([]settlement.PredictionEvent, error) {
+	var out []settlement.PredictionEvent
+	for _, e := range f.events {
+		if !e.Time.Before(since) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// TestJupiterPMBooksOrdersOnce checks racing and repeated settlement of Jupiter prediction market events books each one once.
+func TestJupiterPMBooksOrdersOnce(t *testing.T) {
+	ctx := context.Background()
+	d := testdb.New(t)
+	assets := testdb.Seed(t, d.Admin)
+	till := solanaTill(t, d, assets)
+	vas := solanaCustomer(t, d, assets, till, 20*usdc, "jupiter", "jupiter_pm")
+	pm := vas["jupiter_pm"]
+	p1, p2, p3, p4 := sol.NewWallet().PublicKey().String(), sol.NewWallet().PublicKey().String(), sol.NewWallet().PublicKey().String(), sol.NewWallet().PublicKey().String()
+	at := time.Now().Add(-30 * time.Minute).Truncate(time.Second)
+	n := 0
+	ev := func(e settlement.PredictionEvent) settlement.PredictionEvent {
+		n++
+		e.ID, e.Time, e.Signature, e.Owner, e.Market, e.IsYes = strconv.Itoa(n), at.Add(time.Duration(n/2)*time.Second), signature("pm"+strconv.Itoa(n)), pm.AccountAddress, "M1", true
+		return e
+	}
+	venue := &fakePredictions{events: []settlement.PredictionEvent{
+		ev(settlement.PredictionEvent{Type: "order_created", IsBuy: true, Position: p1, Order: "O1", DepositUSD: "5000000"}),
+		ev(settlement.PredictionEvent{Type: "order_filled", IsBuy: true, Position: p1, Order: "O1", Filled: "12.5", FilledMicro: "12500000", AvgPriceUSD: "370000", FeeUSD: "127810", Transfer: "9560"}),
+		ev(settlement.PredictionEvent{Type: "order_closed", IsBuy: true, Position: p1, Order: "O1", Transfer: "9560"}),
+		ev(settlement.PredictionEvent{Type: "order_created", Position: p1, Order: "O2"}),
+		ev(settlement.PredictionEvent{Type: "order_filled", Position: p1, Order: "O2", Filled: "12.5", FilledMicro: "12500000", AvgPriceUSD: "250000", FeeUSD: "90260", NetUSD: "3192240"}),
+		ev(settlement.PredictionEvent{Type: "order_created", IsBuy: true, Position: p2, Order: "O3", DepositUSD: "2000000"}),
+		ev(settlement.PredictionEvent{Type: "order_failed", IsBuy: true, Position: p2, Order: "O3", Transfer: "2000000"}),
+		ev(settlement.PredictionEvent{Type: "order_created", IsBuy: true, Position: p3, Order: "O4", DepositUSD: "1000000"}),
+		ev(settlement.PredictionEvent{Type: "order_filled", IsBuy: true, Position: p3, Order: "O4", Filled: "4", FilledMicro: "4000000", AvgPriceUSD: "250000", FeeUSD: "0", Transfer: "0"}),
+		ev(settlement.PredictionEvent{Type: "position_updated", Position: p3}),
+		ev(settlement.PredictionEvent{Type: "payout_claimed", Position: p3, PayoutUSD: "4000000"}),
+		ev(settlement.PredictionEvent{Type: "order_created", IsBuy: true, Position: p4, Order: "O5", DepositUSD: "3000000"}),
+		ev(settlement.PredictionEvent{Type: "order_filled", IsBuy: true, Position: p4, Order: "O5", Filled: "10", FilledMicro: "10000000", AvgPriceUSD: "290000", FeeUSD: "0", Transfer: "100000"}),
+		ev(settlement.PredictionEvent{Type: "position_lost", Position: p4}),
+	}}
+	settle := func() {
+		var wg sync.WaitGroup
+		for range 3 {
+			w := settlement.New(d.App.DB, &fakeVenue{}, testdb.ChainHyperCore, zap.NewNop()).
+				WithPhoenix(&fakePhoenix{at: time.Now()}, testdb.ChainSolana).WithPredictions(venue)
+			wg.Go(func() {
+				_, err := w.RunOnce(ctx)
+				require.NoError(t, err)
+			})
+		}
+		wg.Wait()
+	}
+
+	settle()
+	settle()
+	_, err := d.Admin.NewUpdate().Table("venue_settlement_cursor").Set("synced_to_ms = 0").Where("venue_account_id = ?", pm.ID).Exec(ctx)
+	require.NoError(t, err)
+	settle()
+
+	stalled, err := settlement.Stalled(ctx, d.App, 10)
+	require.NoError(t, err)
+	require.Empty(t, stalled)
+	require.Equal(t, 12, rowCount(t, d, "prediction_event", "venue_account_id = ?", pm.ID), "every event that moves cash or contracts, once")
+	require.Equal(t, 0, rowCount(t, d, "solana_position", "customer_id = ? and cost <> 0", pm.CustomerID), "every position's cost released")
+	customer := pm.CustomerID
+	require.Equal(t, "18301800", balanceOf(t, d, ledger.AccountVenueHolding, "venue_account_id = ?", vas["jupiter"].ID).String(),
+		"the wallet's USDC: 20 less the deposits plus what came back")
+	require.Equal(t, "18301800", balanceOf(t, d, ledger.AccountCustomerBalance, "customer_id = ?", customer).String())
+	require.Equal(t, "0", balanceOf(t, d, ledger.AccountCustomerPosition, "customer_id = ?", customer).String())
+	require.Equal(t, "0", balanceOf(t, d, ledger.AccountPositionHolding, "customer_id = ?", customer).String())
+	var closed string
+	require.NoError(t, d.Admin.NewSelect().Table("prediction_event").ColumnExpr("usdc_change || ' ' || cost_change || ' ' || pnl").
+		Where("event_id = '3'").Scan(ctx, &closed))
+	require.Equal(t, "0 0 0", closed, "the close after a fill books nothing; the fill returned the unspent deposit")
+
+	fills, err := settlement.Fills(ctx, d.App, "jupiter_pm", pm.AccountAddress, 100)
+	require.NoError(t, err)
+	require.Len(t, fills, 4)
+	require.Equal(t, settlement.VenueFillView{
+		Venue: "jupiter_pm", Symbol: "M1:YES", Side: "sell", Size: "12.5", Price: "0.25", Fee: "0.09026", OrderID: "O2",
+		TradeID: "jpm:5:" + pm.AccountAddress, FilledAt: fills[2].FilledAt,
+	}, fills[2])
+	require.Equal(t, "buy", fills[3].Side)
+	testdb.LedgerBalanced(t, d)
+}
+
+// TestJupiterPMAPIReadsHistory checks the history reader pages through an owner's events and returns each new one once, oldest first.
+func TestJupiterPMAPIReadsHistory(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		require.Equal(t, "/prediction/v1/history", r.URL.Path)
+		require.Equal(t, "secret", r.Header.Get("x-api-key"))
+		require.Equal(t, "owner1", r.URL.Query().Get("ownerPubkey"))
+		row := func(id int64, owner string, at time.Time) string {
+			return `{"id":` + strconv.FormatInt(id, 10) + `,"eventType":"order_created","timestamp":` + strconv.FormatInt(at.Unix(), 10) +
+				`,"ownerPubkey":"` + owner + `","positionPubkey":"P","isBuy":true,"depositAmountUsd":"5000000","signature":"s"}`
+		}
+		if r.URL.Query().Get("start") == "0" {
+			_, _ = w.Write([]byte(`{"data":[` + row(9, "owner1", now) + `,` + row(8, "other", now) + `,` + row(7, "owner1", now.Add(-time.Minute)) + `],"pagination":{"hasNext":true}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[` + row(7, "owner1", now.Add(-time.Minute)) + `,` + row(6, "owner1", now.Add(-time.Hour)) + `],"pagination":{"hasNext":true}}`))
+	}))
+	defer srv.Close()
+
+	got, err := settlement.JupiterPMAPI{Base: srv.URL + "/prediction/v1", Key: "secret"}.History(context.Background(), "owner1", now.Add(-10*time.Minute))
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, "7", got[0].ID)
+	require.Equal(t, "9", got[1].ID)
+	require.Equal(t, "5000000", got[1].DepositUSD)
+	require.EqualValues(t, 2, calls.Load(), "stops at the page reaching older events")
 }
 
 // TestPhoenixCollateralBooksOnceAndIsNotASwap settles a Phoenix deposit and withdrawal from racing replicas, twice
@@ -902,7 +1070,7 @@ func TestPhoenixCollateralBooksOnceAndIsNotASwap(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 3 {
 			w := settlement.New(d.App.DB, &fakeVenue{}, testdb.ChainHyperCore, zap.NewNop()).
-				WithPhoenix(venue, testdb.ChainSolana).WithSolana(chain, testdb.ChainSolana, worldPrograms)
+				WithPhoenix(venue, testdb.ChainSolana).WithSolana(chain, testdb.ChainSolana, worldPrograms, pmPrograms)
 			wg.Go(func() {
 				_, err := w.RunOnce(ctx)
 				require.NoError(t, err)

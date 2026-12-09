@@ -36,6 +36,9 @@ const (
 	venuePhoenix        = "phoenix"
 	venueJupiter        = "jupiter"
 	venueWorld          = "world"
+	venueJupiterPM      = "jupiter_pm"
+	sideBuy             = "buy"
+	sideSell            = "sell"
 	actorID             = "settlement-worker"
 	unitUSDC            = "USDC"
 	maxPeriodHops       = 100
@@ -76,6 +79,8 @@ type Worker struct {
 	solana        SolanaHistory
 	solanaChain   string
 	worldPrograms []string
+	pmPrograms    []string
+	predictions   PredictionVenue
 }
 
 // book is one venue the worker settles: the chain its USDC is on, the streams it reads, and whether only activated accounts count.
@@ -107,12 +112,15 @@ type event struct {
 	fill       *fillTrade
 }
 
-// fillTrade is what a Hyperliquid or Phoenix fill traded: its market, size, price and notional in USDC base units.
+// fillTrade is what a fill traded: market, size, price, notional in USDC base units, and when known its side, order id and fee in decimal USDC.
 type fillTrade struct {
 	symbol   string
 	size     string
 	price    string
 	notional model.Amount
+	side     string
+	orderID  string
+	fee      string
 }
 
 // venueFill is one settled fill's trade, written once with its posts.
@@ -128,6 +136,9 @@ type venueFill struct {
 	Size           string       `bun:"size"`
 	Price          string       `bun:"price"`
 	Notional       model.Amount `bun:"notional"`
+	Side           *string      `bun:"side"`
+	OrderID        *string      `bun:"order_id"`
+	Fee            *string      `bun:"fee"`
 	FilledAt       time.Time    `bun:"filled_at"`
 }
 
@@ -183,7 +194,7 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 	return posted, nil
 }
 
-// books lists the venues this worker settles: Hyperliquid always, Phoenix and the Solana wallet when their readers are set.
+// books lists the venues this worker settles: Hyperliquid always, Phoenix, the Solana wallet and Jupiter prediction markets when their readers are set.
 func (w *Worker) books() []book {
 	out := []book{{venue: venueHyperliquid, chain: w.chain, streams: []string{StreamFills, StreamFunding, StreamLedgerUpdates}, activated: true}}
 	if w.phoenix != nil {
@@ -191,6 +202,9 @@ func (w *Worker) books() []book {
 	}
 	if w.solana != nil {
 		out = append(out, book{venue: venueJupiter, chain: w.solanaChain, streams: []string{StreamSolanaSwaps}})
+	}
+	if w.predictions != nil && w.solanaChain != "" {
+		out = append(out, book{venue: venueJupiterPM, chain: w.solanaChain, streams: []string{StreamJupiterPM}})
 	}
 	return out
 }
@@ -389,6 +403,8 @@ func (w *Worker) read(ctx context.Context, acc account, stream string, since tim
 		return convert(payments, func(f PhoenixFunding) (event, error) { return fundingEvent(f, acc) })
 	case StreamSolanaSwaps:
 		return w.readSwaps(ctx, acc, since)
+	case StreamJupiterPM:
+		return w.readPredictions(ctx, acc, since)
 	}
 	updates, err := w.venue.LedgerUpdates(ctx, address, since, time.Time{})
 	if err != nil {
@@ -443,6 +459,15 @@ func fillEvent(f hyperliquid.Fill, acc account) (event, error) {
 	if err != nil {
 		return event{}, err
 	}
+	if traded != nil {
+		traded.side = map[string]string{"B": sideBuy, "A": sideSell}[f.Side]
+		if f.Oid > 0 {
+			traded.orderID = strconv.FormatInt(f.Oid, 10)
+		}
+		if f.FeeToken == "" || f.FeeToken == unitUSDC {
+			traded.fee = f.Fee
+		}
+	}
 	return event{at: f.Time, ref: f.ExternalRef(), pnl: pnl, fee: fee, builder: builder, fill: traded}, nil
 }
 
@@ -483,7 +508,7 @@ func (w *Worker) post(ctx context.Context, acc account, e event) error {
 		return w.postCollateral(ctx, acc, e)
 	}
 	if e.pnl.Sign() == 0 && e.fee.Sign() <= 0 && e.builder.Sign() <= 0 {
-		return w.recordFill(ctx, w.db, acc, e)
+		return w.recordFill(ctx, w.db, acc, acc.va, e)
 	}
 	var business []ledger.Entry
 	if e.builder.Sign() > 0 {
@@ -499,7 +524,7 @@ func (w *Worker) post(ctx context.Context, acc account, e event) error {
 		}
 	}
 	return w.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := w.recordFill(ctx, tx, acc, e); err != nil {
+		if err := w.recordFill(ctx, tx, acc, acc.va, e); err != nil {
 			return err
 		}
 		if len(business) > 0 {
@@ -523,15 +548,15 @@ func (w *Worker) post(ctx context.Context, acc account, e event) error {
 	})
 }
 
-// recordFill writes what a fill event traded, once per fill however often it is settled; other events write nothing.
-func (w *Worker) recordFill(ctx context.Context, db bun.IDB, acc account, e event) error {
+// recordFill writes what a fill event traded on the venue account va, once per fill however often it is settled; other events write nothing.
+func (w *Worker) recordFill(ctx context.Context, db bun.IDB, acc account, va model.VenueAccount, e event) error {
 	if e.fill == nil {
 		return nil
 	}
 	row := venueFill{
-		AppID: acc.va.AppID, ExternalRef: externalRef(e, acc), VenueAccountID: acc.va.ID, CustomerID: acc.va.CustomerID,
-		Venue: acc.va.Venue, Symbol: e.fill.symbol, Size: e.fill.size, Price: e.fill.price, Notional: e.fill.notional,
-		FilledAt: time.UnixMilli(e.at).UTC(),
+		AppID: va.AppID, ExternalRef: externalRef(e, acc), VenueAccountID: va.ID, CustomerID: va.CustomerID,
+		Venue: va.Venue, Symbol: e.fill.symbol, Size: e.fill.size, Price: e.fill.price, Notional: e.fill.notional,
+		Side: ledger.Nullable(e.fill.side), OrderID: ledger.Nullable(e.fill.orderID), Fee: ledger.Nullable(e.fill.fee), FilledAt: time.UnixMilli(e.at).UTC(),
 	}
 	if _, err := db.NewInsert().Model(&row).On("conflict (app_id, external_ref) do nothing").Exec(ctx); err != nil {
 		return fmt.Errorf("settlement: record fill: %w", err)

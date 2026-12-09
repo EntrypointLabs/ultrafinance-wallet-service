@@ -116,7 +116,8 @@ func (e LeverageAboveCapError) Unwrap() error { return ErrTradeRefused }
 
 // Markets reads the venue figures the trading rules need.
 type Markets interface {
-	PerpMarkets(ctx context.Context) ([]hyperliquid.PerpMarket, error)
+	PerpDexs(ctx context.Context) ([]hyperliquid.PerpDex, error)
+	PerpMarkets(ctx context.Context, dex hyperliquid.PerpDex) ([]hyperliquid.PerpMarket, error)
 	ActiveLeverage(ctx context.Context, account, coin string) (int, error)
 	OrderStatus(ctx context.Context, account, oid string) (hyperliquid.RestingOrder, error)
 }
@@ -139,9 +140,9 @@ type TradeLimits struct {
 	rates   middleware.RateLimitStore
 	cfg     TradeLimitsConfig
 
-	mu       sync.Mutex
-	cached   []hyperliquid.PerpMarket
-	cachedAt time.Time
+	mu    sync.Mutex
+	dexes perpCache[[]hyperliquid.PerpDex]
+	perps map[int]perpCache[map[int]hyperliquid.PerpMarket]
 
 	predictionVenues PredictionVenues
 }
@@ -489,7 +490,7 @@ type marketRule struct {
 // market returns the venue's perpetual for asset and the app's rule for it, refusing spot assets and unlisted markets.
 func (l *TradeLimits) market(ctx context.Context, appID, asset int) (hyperliquid.PerpMarket, marketRule, error) {
 	var rule marketRule
-	if asset >= hyperliquid.SpotAssetOffset {
+	if asset >= hyperliquid.SpotAssetOffset && asset < hyperliquid.BuilderPerpOffset {
 		return hyperliquid.PerpMarket{}, rule, fmt.Errorf("%w: only perpetuals are traded", ErrTradeRefused)
 	}
 	m, err := l.perp(ctx, asset)
@@ -518,21 +519,68 @@ func (l *TradeLimits) marketFor(ctx context.Context, appID int, venue, product, 
 	return rule, err
 }
 
-// perp returns the venue's perpetual numbered asset, reading the market list again once the cached one is older than the TTL.
+// perpCache is one list read from Hyperliquid and when it was read.
+type perpCache[T any] struct {
+	value T
+	at    time.Time
+}
+
+// fresh reports whether the list was read within ttl.
+func (c perpCache[T]) fresh(ttl time.Duration) bool {
+	return !c.at.IsZero() && time.Since(c.at) <= ttl
+}
+
+// perp returns the venue's perpetual numbered asset on Hyperliquid's own exchange or a builder's, rereading that exchange's markets once older than the TTL.
 func (l *TradeLimits) perp(ctx context.Context, asset int) (hyperliquid.PerpMarket, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cached == nil || time.Since(l.cachedAt) > l.cfg.MarketTTL {
-		list, err := l.markets.PerpMarkets(ctx)
+	if asset < 0 {
+		return hyperliquid.PerpMarket{}, fmt.Errorf("%w: unknown asset %d", ErrTradeRefused, asset)
+	}
+	dex, err := l.perpDex(ctx, hyperliquid.PerpDexIndex(asset))
+	if err != nil {
+		return hyperliquid.PerpMarket{}, err
+	}
+	cached := l.perps[dex.Index]
+	if !cached.fresh(l.cfg.MarketTTL) {
+		list, err := l.markets.PerpMarkets(ctx, dex)
 		if err != nil {
 			return hyperliquid.PerpMarket{}, fmt.Errorf("%w: %v", ErrMarketDataUnavailable, err)
 		}
-		l.cached, l.cachedAt = list, time.Now()
+		cached = perpCache[map[int]hyperliquid.PerpMarket]{value: make(map[int]hyperliquid.PerpMarket, len(list)), at: time.Now()}
+		for _, m := range list {
+			cached.value[m.Asset] = m
+		}
+		if l.perps == nil {
+			l.perps = map[int]perpCache[map[int]hyperliquid.PerpMarket]{}
+		}
+		l.perps[dex.Index] = cached
 	}
-	if asset < 0 || asset >= len(l.cached) {
+	m, ok := cached.value[asset]
+	if !ok {
 		return hyperliquid.PerpMarket{}, fmt.Errorf("%w: unknown asset %d", ErrTradeRefused, asset)
 	}
-	return l.cached[asset], nil
+	return m, nil
+}
+
+// perpDex returns the perpetuals exchange at index, a builder's from the list of exchanges reread once older than the TTL.
+func (l *TradeLimits) perpDex(ctx context.Context, index int) (hyperliquid.PerpDex, error) {
+	if index == 0 {
+		return hyperliquid.PerpDex{}, nil
+	}
+	if !l.dexes.fresh(l.cfg.MarketTTL) {
+		list, err := l.markets.PerpDexs(ctx)
+		if err != nil {
+			return hyperliquid.PerpDex{}, fmt.Errorf("%w: %v", ErrMarketDataUnavailable, err)
+		}
+		l.dexes = perpCache[[]hyperliquid.PerpDex]{value: list, at: time.Now()}
+	}
+	for _, d := range l.dexes.value {
+		if d.Index == index {
+			return d, nil
+		}
+	}
+	return hyperliquid.PerpDex{}, fmt.Errorf("%w: unknown perpetuals exchange %d", ErrTradeRefused, index)
 }
 
 // checkOrder refuses an order on a delisted market, an opening order on a reduce-only one, and a price outside the band.

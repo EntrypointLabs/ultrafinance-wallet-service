@@ -29,7 +29,7 @@ const maxTradeActionBytes = 64 << 10
 // maxTradeDepth caps how deeply maps and lists may nest inside a trading action.
 const maxTradeDepth = 8
 
-// SpotAssetOffset is where Hyperliquid's spot asset numbers start; every lower number is a perpetual.
+// SpotAssetOffset is where Hyperliquid's spot asset numbers start; every lower number is a perpetual of its own exchange, and builder perpetuals start again at BuilderPerpOffset.
 const SpotAssetOffset = 10_000
 
 // TradeActionTypes are the only trading actions a customer's wallet signs: placing, cancelling and changing orders, and leverage.

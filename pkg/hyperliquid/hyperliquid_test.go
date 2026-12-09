@@ -79,6 +79,9 @@ func (f *fakeHL) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind, _ := body["type"].(string)
+	if dex, _ := body["dex"].(string); dex != "" {
+		kind += ":" + dex
+	}
 	_, _ = io.WriteString(w, f.info[kind])
 }
 
@@ -456,15 +459,26 @@ func TestTradeAction(t *testing.T) {
 	}
 }
 
-// TestPerpMarkets checks perpetuals come back in asset order with their mid, or mark when no mid, and that an
-// account's leverage on a coin is read.
+// TestPerpMarkets checks perpetuals come back in asset order with their mid, or mark when no mid, builder exchanges
+// are listed by index and their perpetuals numbered from 100000 + index * 10000, and an account's leverage on a coin is read.
 func TestPerpMarkets(t *testing.T) {
 	f := &fakeHL{info: map[string]string{
-		"metaAndAssetCtxs": `[{"universe":[{"name":"BTC","maxLeverage":40},{"name":"OLD","maxLeverage":3,"isDelisted":true}]},[{"midPx":"100.5","markPx":"100"},{"midPx":null,"markPx":"2"}]]`,
-		"activeAssetData":  `{"user":"0x1","coin":"BTC","leverage":{"type":"cross","value":7}}`,
+		"metaAndAssetCtxs":     `[{"universe":[{"name":"BTC","maxLeverage":40},{"name":"OLD","maxLeverage":3,"isDelisted":true}]},[{"midPx":"100.5","markPx":"100"},{"midPx":null,"markPx":"2"}]]`,
+		"activeAssetData":      `{"user":"0x1","coin":"BTC","leverage":{"type":"cross","value":7}}`,
+		"perpDexs":             `[null,{"name":"xyz","fullName":"XYZ"},null,{"name":"flx"}]`,
+		"metaAndAssetCtxs:flx": `[{"universe":[{"name":"flx:GOLD","maxLeverage":10},{"name":"flx:TSLA","maxLeverage":5}]},[{"midPx":"1","markPx":"1"},{"midPx":"400","markPx":"401"}]]`,
 	}}
 	c := newTestClient(t, f, false)
-	markets, err := c.PerpMarkets(context.Background())
+	dexes, err := c.PerpDexs(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []PerpDex{{Index: 0}, {Index: 1, Name: "xyz"}, {Index: 3, Name: "flx"}}, dexes)
+	builder, err := c.PerpMarkets(context.Background(), dexes[2])
+	require.NoError(t, err)
+	require.Len(t, builder, 2)
+	assert.Equal(t, PerpMarket{Asset: 130_001, Name: "flx:TSLA", MaxLeverage: 5, Mid: decimal.NewFromInt(400)}, builder[1])
+	assert.Equal(t, 3, PerpDexIndex(builder[1].Asset))
+	assert.Equal(t, 0, PerpDexIndex(SpotAssetOffset+5))
+	markets, err := c.PerpMarkets(context.Background(), PerpDex{})
 	require.NoError(t, err)
 	require.Len(t, markets, 2)
 	assert.Equal(t, "BTC", markets[0].Name)

@@ -191,6 +191,14 @@ func Ptr[T any](v T) *T {
 	return &v
 }
 
+// Nullable returns nil for empty text, so it is stored as null, and a pointer to it otherwise.
+func Nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
 // Value returns what p points to, or the zero value when p is nil.
 func Value[T any](p *T) T {
 	if p == nil {

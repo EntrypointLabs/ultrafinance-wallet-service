@@ -5461,6 +5461,73 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/venue-fills": {
+            "get": {
+                "security": [
+                    {
+                        "ServiceAuth": []
+                    }
+                ],
+                "description": "Lists the fills settlement recorded for the account at address on venue, newest first: Hyperliquid and Phoenix fills, Jupiter and World swaps (symbol is the market the signed order named, else the token mint; size in whole tokens; price in USDC per token before our fee; fee is our fee; order_id the transaction signature) and Jupiter prediction market fills (symbol \u003cmarketId\u003e:YES or :NO, size in contracts, order_id the order account). A Hyperliquid address is matched ignoring case. An unknown account gives an empty list. trade_id is the fill's unique ledger reference. side and fee are empty on fills settled before they were recorded.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List a venue account's settled fills",
+                "parameters": [
+                    {
+                        "enum": [
+                            "hyperliquid",
+                            "phoenix",
+                            "jupiter",
+                            "world",
+                            "jupiter_pm"
+                        ],
+                        "type": "string",
+                        "description": "Venue",
+                        "name": "venue",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The account's address on the venue",
+                        "name": "account",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "default": 100,
+                        "description": "Most fills to return, 1 to 1000",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/settlement.VenueFillList"
+                        }
+                    },
+                    "400": {
+                        "description": "Unknown venue, missing account or a limit outside 1 to 1000",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Service token lacks the wallet:read scope",
+                        "schema": {
+                            "$ref": "#/definitions/httperror.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/livez": {
             "get": {
                 "description": "Answers 200 while the process runs. Does not check the database. Public.",
@@ -8726,6 +8793,49 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "venue_account_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "settlement.VenueFillList": {
+            "type": "object",
+            "properties": {
+                "fills": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/settlement.VenueFillView"
+                    }
+                }
+            }
+        },
+        "settlement.VenueFillView": {
+            "type": "object",
+            "properties": {
+                "fee": {
+                    "type": "string"
+                },
+                "filled_at": {
+                    "type": "string"
+                },
+                "order_id": {
+                    "type": "string"
+                },
+                "price": {
+                    "type": "string"
+                },
+                "side": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "string"
+                },
+                "symbol": {
+                    "type": "string"
+                },
+                "trade_id": {
+                    "type": "string"
+                },
+                "venue": {
                     "type": "string"
                 }
             }

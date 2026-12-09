@@ -1339,7 +1339,7 @@ func TestSolanaVenuesShareOneWalletHolding(t *testing.T) {
 	e.chain.setUSDC(e.wallet, e.mint, 6*usdc)
 	e.chain.setUSDC(e.wallet, yes, 8*usdc)
 	settle := settlement.New(e.d.App.DB, nil, testdb.ChainHyperCore, zap.NewNop()).
-		WithSolana(walletHistory{txs: []settlement.SolanaTx{buy}}, testdb.ChainSolana, []sol.PublicKey{world})
+		WithSolana(walletHistory{txs: []settlement.SolanaTx{buy}}, testdb.ChainSolana, []sol.PublicKey{world}, nil)
 	for range 2 {
 		_, err = settle.RunOnce(ctx)
 		require.NoError(t, err)

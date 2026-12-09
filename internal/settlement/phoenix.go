@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/EntrypointLabs/ultrafinance-routing-service/pkg/venue"
@@ -309,29 +310,36 @@ func (p PhoenixAPI) page(ctx context.Context, path, cursorParam, account, cursor
 
 // get fetches one JSON reply of Phoenix's API at path with query q into out.
 func (p PhoenixAPI) get(ctx context.Context, path string, q url.Values, out any) error {
-	u, err := venue.RequestURL(p.Base, path, q)
+	return venueGet(ctx, p.HTTP, "phoenix", p.Base, path, q, nil, out)
+}
+
+// venueGet fetches one capped JSON reply from a venue's API at base and path into out, naming the venue in errors.
+func venueGet(ctx context.Context, client *http.Client, name, base, path string, q url.Values, headers map[string]string, out any) error {
+	u, err := venue.RequestURL(base, path, q)
 	if err != nil {
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return fmt.Errorf("settlement: build phoenix request: %w", venue.RedactURLError(err))
+		return fmt.Errorf("settlement: build %s request: %w", name, venue.RedactURLError(err))
 	}
 	req.Header.Set("Accept", "application/json")
-	client := p.HTTP
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	if client == nil {
 		client = &http.Client{Timeout: phoenixTimeout}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("settlement: phoenix %s: %w", path, venue.RedactURLError(err))
+		return fmt.Errorf("settlement: %s %s: %w", name, path, venue.RedactURLError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("settlement: phoenix %s: status %d", path, resp.StatusCode)
+		return fmt.Errorf("settlement: %s %s: status %d", name, path, resp.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, phoenixMaxReply)).Decode(out); err != nil {
-		return fmt.Errorf("settlement: decode phoenix %s: %w", path, err)
+		return fmt.Errorf("settlement: decode %s %s: %w", name, path, err)
 	}
 	return nil
 }
@@ -362,6 +370,12 @@ func phoenixEvent(t PhoenixTrade, acc account) (event, error) {
 	traded, err := newFillTrade(t.Symbol, t.Size, t.Price, acc.asset.Decimals)
 	if err != nil {
 		return event{}, err
+	}
+	if traded != nil {
+		traded.side, traded.fee = sideBuy, t.Fee
+		if strings.HasPrefix(t.Size, "-") {
+			traded.side = sideSell
+		}
 	}
 	return event{at: t.Time.UnixMilli(), ref: "phx:trade:" + t.ID, pnl: pnl, fee: fee, builder: model.NewAmount(0), fill: traded}, nil
 }

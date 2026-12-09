@@ -498,8 +498,13 @@ func (a *app) workers(ctx context.Context) ([]job, error) {
 	allowlist := payout.NewAllowlist(a.db.app.DB, a.c.privy, a.cfg.Privy.TillPayoutSetIDs, a.log)
 	floatWorker := float.New(a.db.app.DB, a.limits, a.alerts, a.log)
 	settlementWorker := settlement.New(a.db.app.DB, a.c.hl, seed.ChainHyperCore, a.log).WithAlerter(a.alerts).
-		WithSolana(settlement.ChainHistory{Chain: a.c.solana}, seed.ChainSolana, a.solanaVenues().Programs[provisioning.VenueWorld]).
+		WithSolana(settlement.ChainHistory{Chain: a.c.solana}, seed.ChainSolana, a.solanaVenues().Programs[provisioning.VenueWorld], a.solanaVenues().Programs[provisioning.VenueJupiterPM]).
 		WithPhoenix(settlement.PhoenixAPI{Base: a.cfg.Trading.PhoenixAPIURL}, seed.ChainSolana)
+	if a.cfg.Trading.JupiterAPIKey == "" {
+		a.log.Warn("jupiter_pm settlement is off: JUPITER_API_KEY is not set, so prediction market orders are not booked")
+	} else {
+		settlementWorker.WithPredictions(settlement.JupiterPMAPI{Base: a.cfg.Trading.JupiterPMAPIURL, Key: a.cfg.Trading.JupiterAPIKey})
+	}
 	builderApprovals := builderfee.NewApprover(a.db.app.DB, a.c.hl, a.cfg.Trading.BuilderMaxFee, a.log).WithAlerter(a.alerts)
 	builderClaims := builderfee.NewClaimer(a.db.app.DB, a.c.hl, a.c.signer, decimal.RequireFromString(a.cfg.Trading.BuilderClaimMinUSDC), a.log)
 	intents := intentcheck.New(a.db.app.DB, a.alerts, a.log, a.cfg.Chains.IntentStaleAfter, a.cfg.Chains.IntentStuckAfter)

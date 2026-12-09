@@ -225,6 +225,7 @@ Customers trade Jupiter (spot), Phoenix (perps), World and Jupiter prediction ma
    - `TRADE_MAX_ORDER_USDC` (100000): the most USDC one opening order may move, on every venue;
    - `TRADE_MAX_DAILY_TURNOVER_USDC` (1000000): the most USDC a customer's signed opening orders may move in 24 hours, on every venue together. Each order is checked, signed and recorded under a lock per customer, so orders sent at the same moment never pass it together; an order that cannot get the lock within a few seconds answers `429 rate_limited` with `Retry-After: 1`;
    - `PHOENIX_API_URL` (`https://perp-api.phoenix.trade`), which settlement reads Phoenix trade, collateral and funding history from, and reconciliation reads each customer's Phoenix collateral from. It must be https.
+   - `JUPITER_API_KEY` (the same Jupiter key routing uses) and `JUPITER_PM_API_URL` (`https://api.jup.ag/prediction/v1`), which settlement reads each jupiter_pm account's prediction market history from. Without the key jupiter_pm orders are not settled and the service logs a warning at startup.
 
    Change the two caps for one business with `PUT /admin/v1/apps/{app_id}/trading-limits`.
 7. **Routing service:** give its service token the `solana:sign` scope as well as `wallet:read` and `hyperliquid:sign`. No other caller may hold `solana:sign`.

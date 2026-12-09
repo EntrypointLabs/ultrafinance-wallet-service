@@ -271,7 +271,7 @@ func (r Redis) Enabled() bool {
 // programs each Solana venue may call (the routing service's defaults), the co-signers World and Jupiter prediction
 // markets add to their own orders, and the highest compute unit price; Phoenix's API, which Phoenix trades and
 // collateral moves are settled from, and its onboarder, the one extra signer a Phoenix registration may carry (unset:
-// none); and the builder fee: the rate up to which customer wallets approve our
+// none); Jupiter's prediction market API and key, which jupiter_pm orders are settled from (no key: not settled); and the builder fee: the rate up to which customer wallets approve our
 // builder, in tenths of a basis point, how often approvals and claims run, and the least unclaimed USDC worth claiming.
 type Trading struct {
 	PriceBandBps         int           `env:"TRADE_PRICE_BAND_BPS" envDefault:"500"`
@@ -289,6 +289,8 @@ type Trading struct {
 	MaxComputeUnitPrice  uint64        `env:"SOLANA_VENUE_MAX_COMPUTE_UNIT_PRICE" envDefault:"5000000"`
 	PhoenixAPIURL        string        `env:"PHOENIX_API_URL" envDefault:"https://perp-api.phoenix.trade"`
 	PhoenixOnboarder     string        `env:"PHOENIX_ONBOARDER"`
+	JupiterPMAPIURL      string        `env:"JUPITER_PM_API_URL" envDefault:"https://api.jup.ag/prediction/v1"`
+	JupiterAPIKey        string        `env:"JUPITER_API_KEY"`
 	BuilderMaxFee        int           `env:"BUILDER_MAX_FEE_TENTH_BPS" envDefault:"100"`
 	BuilderApprovalEvery time.Duration `env:"BUILDER_APPROVAL_EVERY" envDefault:"1m"`
 	BuilderClaimEvery    time.Duration `env:"BUILDER_CLAIM_EVERY" envDefault:"24h"`
@@ -297,7 +299,7 @@ type Trading struct {
 
 // Validate checks the band is between 1 and 5000 basis points, the rate and burst positive, the price reuse short, both
 // USDC caps positive, the builder cap within Hyperliquid's perps maximum, the builder intervals positive, the claim
-// minimum a number and Phoenix's API an https URL.
+// minimum a number and Phoenix's and Jupiter's prediction market APIs https URLs.
 func (t Trading) Validate() error {
 	if t.BuilderMaxFee < 1 || t.BuilderMaxFee > 100 {
 		return errors.New("BUILDER_MAX_FEE_TENTH_BPS must be between 1 and 100 (0.1%, Hyperliquid's perps maximum)")
@@ -325,6 +327,9 @@ func (t Trading) Validate() error {
 	}
 	if !isHTTPS(t.PhoenixAPIURL) {
 		return errors.New("PHOENIX_API_URL must be an https URL")
+	}
+	if !isHTTPS(t.JupiterPMAPIURL) {
+		return errors.New("JUPITER_PM_API_URL must be an https URL")
 	}
 	if _, err := sol.PublicKeyFromBase58(t.PhoenixOnboarder); t.PhoenixOnboarder != "" && err != nil {
 		return errors.New("PHOENIX_ONBOARDER must be a Solana public key")

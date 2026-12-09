@@ -1,6 +1,7 @@
 // Reads Hyperliquid's perpetual markets with their live mid prices, the leverage a customer's account has set on one
 // of them, and one of its resting orders, for the checks the trade signer makes before a customer's wallet signs an
-// order. A perpetual's asset number is its place in this list, which is how orders name it.
+// order. On Hyperliquid's own exchange a perpetual's asset number is its place in the list; on a builder exchange
+// (HIP-3) it is 100000 + the exchange's index * 10000 + its place, and its name carries the exchange, as in xyz:TSLA.
 
 package hyperliquid
 
@@ -14,8 +15,13 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// PerpMarket is one Hyperliquid perpetual: its coin name, the venue's leverage cap, whether it is delisted, and its
-// current mid price (the mark price when the book has no mid), zero when Hyperliquid gave neither.
+// These are where builder perpetual (HIP-3) asset numbers start and how many numbers each builder exchange is given.
+const (
+	BuilderPerpOffset = 100_000
+	BuilderPerpStride = 10_000
+)
+
+// PerpMarket is one Hyperliquid perpetual: asset number, coin name, venue leverage cap, whether delisted, and mid price (mark when no mid, else zero).
 type PerpMarket struct {
 	Asset       int
 	Name        string
@@ -24,10 +30,46 @@ type PerpMarket struct {
 	Mid         decimal.Decimal
 }
 
-// PerpMarkets returns every perpetual in asset-number order with its live mid price.
-func (c *Client) PerpMarkets(ctx context.Context) ([]PerpMarket, error) {
+// PerpDex is one perpetuals exchange on Hyperliquid: index 0 is Hyperliquid's own, with no name, and every higher index a builder's.
+type PerpDex struct {
+	Index int
+	Name  string
+}
+
+// PerpDexIndex returns the index of the perpetuals exchange an asset number belongs to: 0 below BuilderPerpOffset.
+func PerpDexIndex(asset int) int {
+	if asset < BuilderPerpOffset {
+		return 0
+	}
+	return (asset - BuilderPerpOffset) / BuilderPerpStride
+}
+
+// PerpDexs lists Hyperliquid's perpetuals exchanges by index, its own first; an index Hyperliquid leaves empty is left out.
+func (c *Client) PerpDexs(ctx context.Context) ([]PerpDex, error) {
+	var raw []*struct {
+		Name string `json:"name"`
+	}
+	if err := c.info(ctx, map[string]any{"type": "perpDexs"}, &raw); err != nil {
+		return nil, err
+	}
+	out := []PerpDex{{Index: 0}}
+	for i, d := range raw {
+		if i > 0 && d != nil && d.Name != "" {
+			out = append(out, PerpDex{Index: i, Name: d.Name})
+		}
+	}
+	return out, nil
+}
+
+// PerpMarkets returns every perpetual of one exchange in asset-number order with its live mid price.
+func (c *Client) PerpMarkets(ctx context.Context, dex PerpDex) ([]PerpMarket, error) {
+	req := map[string]any{"type": "metaAndAssetCtxs"}
+	first := 0
+	if dex.Index > 0 {
+		req["dex"], first = dex.Name, BuilderPerpOffset+dex.Index*BuilderPerpStride
+	}
 	var raw []json.RawMessage
-	if err := c.info(ctx, map[string]any{"type": "metaAndAssetCtxs"}, &raw); err != nil {
+	if err := c.info(ctx, req, &raw); err != nil {
 		return nil, err
 	}
 	if len(raw) != 2 {
@@ -49,7 +91,7 @@ func (c *Client) PerpMarkets(ctx context.Context) ([]PerpMarket, error) {
 	}
 	out := make([]PerpMarket, 0, len(meta.Universe))
 	for i, u := range meta.Universe {
-		m := PerpMarket{Asset: i, Name: u.Name, MaxLeverage: u.MaxLeverage, Delisted: u.IsDelisted}
+		m := PerpMarket{Asset: first + i, Name: u.Name, MaxLeverage: u.MaxLeverage, Delisted: u.IsDelisted}
 		if i < len(ctxs) {
 			m.Mid = midOf(ctxs[i].MidPx, ctxs[i].MarkPx)
 		}
