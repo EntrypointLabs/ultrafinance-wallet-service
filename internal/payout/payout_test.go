@@ -972,7 +972,7 @@ func TestApprovalPolicy(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestPayoutWaitsForApprovals checks a payout under the threshold is sent as before, one at the threshold waits, the requester cannot approve, a repeated approval counts once and the last needed approval lets it go.
+// TestPayoutWaitsForApprovals checks a payout under the threshold is sent as before, one at the threshold waits and asks for approval once, the requester cannot approve, a repeated approval counts once and the last needed approval lets it go and announces it once.
 func TestPayoutWaitsForApprovals(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
@@ -985,6 +985,11 @@ func TestPayoutWaitsForApprovals(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, big.ApprovalsRequired)
 	require.EqualValues(t, 2, payoutView(big).ApprovalsRequired)
+	_, created, err := f.svc.Create(ctx, f.who, "big", payoutRequest{DestinationID: dest.ID, Source: "treasury", AssetID: f.assets.USDCBase, Amount: model.NewAmount(1_000)})
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, 1, topicCount(t, f, TopicApprovalRequested))
+	require.Equal(t, 1, topicCount(t, f, TopicApprovalRequestedEmail))
 	policy(t, f, 0)
 
 	n, err := f.svc.DispatchOnce(ctx, 10)
@@ -1011,6 +1016,7 @@ func TestPayoutWaitsForApprovals(t *testing.T) {
 	require.Len(t, view.Decisions, 1)
 	require.Equal(t, first.ID, view.Decisions[0].DecidedBy)
 	require.Nil(t, view.ApprovedAt)
+	require.Zero(t, topicCount(t, f, TopicApproved))
 	n, err = f.svc.DispatchOnce(ctx, 10)
 	require.NoError(t, err)
 	require.Zero(t, n)
@@ -1034,6 +1040,17 @@ func TestPayoutWaitsForApprovals(t *testing.T) {
 	require.ErrorIs(t, err, errNotWaiting)
 	require.Equal(t, 2, count(t, f, "audit_event", "action = 'payout.approved'"))
 	require.Equal(t, 2, count(t, f, "payout_decision", "decision = 'approved'"))
+	require.Equal(t, 1, topicCount(t, f, TopicApproved))
+	require.Equal(t, 1, topicCount(t, f, TopicApprovalDecidedEmail))
+	var raw []byte
+	require.NoError(t, f.d.Admin.NewSelect().Table("outbox").Column("payload").Where("topic = ?", TopicApprovalDecidedEmail).Scan(ctx, &raw))
+	var mail ApprovalEmail
+	require.NoError(t, json.Unmarshal(raw, &mail))
+	require.Equal(t, "0.001", mail.Amount)
+	require.Equal(t, decisionApproved, mail.Decision)
+	require.Equal(t, second.ID, *mail.DecidedBy)
+	require.Equal(t, f.who.RequestedBy, mail.RequestedBy)
+	require.NotNil(t, mail.Payout.ApprovedAt)
 
 	n, err = f.svc.DispatchOnce(ctx, 10)
 	require.NoError(t, err)
@@ -1045,7 +1062,7 @@ func TestPayoutWaitsForApprovals(t *testing.T) {
 	testdb.LedgerBalanced(t, f.d)
 }
 
-// TestRejectedPayoutIsCancelled checks a rejection, repeated on every replica, cancels the payout once, gives the held amount back and sends payout.failed once.
+// TestRejectedPayoutIsCancelled checks a rejection, repeated on every replica, cancels the payout once, gives the held amount back and sends payout.failed and payout.rejected once.
 func TestRejectedPayoutIsCancelled(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
@@ -1071,6 +1088,10 @@ func TestRejectedPayoutIsCancelled(t *testing.T) {
 	require.Equal(t, decisionRejected, view.Decisions[0].Decision)
 	require.EqualValues(t, 10_000-heldFee, treasury(t, f))
 	require.Equal(t, 1, topicCount(t, f, TopicFailed))
+	require.Equal(t, 1, topicCount(t, f, TopicRejected))
+	require.Equal(t, 1, topicCount(t, f, TopicApprovalRequested))
+	require.Equal(t, 1, count(t, f, "outbox", "topic = ? and payload->>'reason' = 'wrong destination' and payload->'payout'->>'status' = 'cancelled'", TopicApprovalDecidedEmail))
+	require.Zero(t, topicCount(t, f, TopicApproved))
 	require.Equal(t, 1, count(t, f, "audit_event", "action = 'payout.rejected' and actor_type = 'console_user'"))
 	_, err = f.svc.Approve(ctx, f.app.AppID, p.ID, consoleUser(t, f.d.Admin).ID)
 	require.ErrorIs(t, err, errNotWaiting)

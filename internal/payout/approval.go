@@ -104,14 +104,18 @@ func approvalsNeeded(ctx context.Context, tx bun.IDB, appID, assetID int, amount
 	return policy.ApprovalsRequired, nil
 }
 
-// Approve records one person's approval of a payout that waits for approval and lets it go once enough people approved; approving again changes nothing.
+// Approve records one person's approval of a payout that waits for approval and, once enough people approved, lets it go and queues payout.approved; approving again changes nothing.
 func (s *Service) Approve(ctx context.Context, appID int, id, by uuid.UUID) (ApprovalView, error) {
-	err := s.decide(ctx, appID, id, model.PayoutDecision{ConsoleUserID: by, Decision: decisionApproved}, func(ctx context.Context, tx bun.Tx, p model.Payout) error {
+	decision := model.PayoutDecision{ConsoleUserID: by, Decision: decisionApproved}
+	err := s.decide(ctx, appID, id, decision, func(ctx context.Context, tx bun.Tx, p model.Payout) error {
 		approved, err := countApprovals(ctx, tx, p)
 		if err != nil || approved < int(p.ApprovalsRequired) {
 			return err
 		}
-		return markApproved(ctx, tx, p)
+		if err := markApproved(ctx, tx, p); err != nil {
+			return err
+		}
+		return announceApproval(ctx, tx, p, TopicApproved, TopicApprovalDecidedEmail, &decision)
 	})
 	if err != nil {
 		return ApprovalView{}, err
@@ -119,7 +123,7 @@ func (s *Service) Approve(ctx context.Context, appID int, id, by uuid.UUID) (App
 	return s.approval(ctx, appID, id)
 }
 
-// Reject records one person's rejection of a payout that waits for approval, cancels it and gives the held amount back; rejecting again changes nothing.
+// Reject records one person's rejection of a payout that waits for approval, cancels it, gives the held amount back and queues payout.failed and payout.rejected; rejecting again changes nothing.
 func (s *Service) Reject(ctx context.Context, appID int, id, by uuid.UUID, reason string) (ApprovalView, error) {
 	if len(reason) > maxDecisionReason {
 		return ApprovalView{}, httperror.BadRequest("reason must be at most 500 bytes")
@@ -129,7 +133,10 @@ func (s *Service) Reject(ctx context.Context, appID int, id, by uuid.UUID, reaso
 		decision.Reason = &reason
 	}
 	err := s.decide(ctx, appID, id, decision, func(ctx context.Context, tx bun.Tx, p model.Payout) error {
-		return s.fail(ctx, tx, p, failureDeclined, statusCancelled, TopicFailed)
+		if err := s.fail(ctx, tx, p, failureDeclined, statusCancelled, TopicFailed); err != nil {
+			return err
+		}
+		return announceApproval(ctx, tx, p, TopicRejected, TopicApprovalDecidedEmail, &decision)
 	})
 	if err != nil {
 		return ApprovalView{}, err

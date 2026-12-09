@@ -287,7 +287,10 @@ func (s *Service) Create(ctx context.Context, who Caller, key string, req payout
 		if err := s.hold(ctx, tx, row); err != nil {
 			return err
 		}
-		return s.holdFee(ctx, tx, row, dest)
+		if err := s.holdFee(ctx, tx, row, dest); err != nil || needed == 0 {
+			return err
+		}
+		return announceApproval(ctx, tx, row, TopicApprovalRequested, TopicApprovalRequestedEmail, nil)
 	})
 	return row, created, err
 }

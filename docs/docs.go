@@ -3992,7 +3992,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. Records the approval of the console user in decided_by, once; when as many people approved as the payout needs it is sent like any other. The person who asked for the payout cannot approve it (409 own_request). Approving again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
+                "description": "For the vendoring console. Records the approval of the console user in decided_by, once; when as many people approved as the payout needs it is sent like any other, the payout.approved webhook goes out and the person who asked is emailed. The person who asked for the payout cannot approve it (409 own_request). Approving again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4082,7 +4082,7 @@ const docTemplate = `{
                         "ServiceAuth": []
                     }
                 ],
-                "description": "For the vendoring console. Records the rejection of the console user in decided_by, cancels the payout with failure_code rejected, gives the held amount back and sends payout.failed. The person who asked for the payout may reject it. Rejecting again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
+                "description": "For the vendoring console. Records the rejection of the console user in decided_by, cancels the payout with failure_code rejected, gives the held amount back, sends payout.failed and payout.rejected and emails the person who asked. The person who asked for the payout may reject it. Rejecting again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5281,7 +5281,7 @@ const docTemplate = `{
                         "APIKeyAuth": []
                     }
                 ],
-                "description": "Pays the business out of its treasury or fee revenue to one of its destinations. The amount and fee are held at once; the payout is sent from the till within its limit, otherwise from the reserve after the signers approve. When the business's approval policy covers the amount, approvals_required is above 0 and the payout waits as requested until that many of its people approved it in the console (approved_at); a rejection cancels it with failure_code rejected and sends payout.failed.",
+                "description": "Pays the business out of its treasury or fee revenue to one of its destinations. The amount and fee are held at once; the payout is sent from the till within its limit, otherwise from the reserve after the signers approve. When the business's approval policy covers the amount, approvals_required is above 0 and the payout waits as requested until that many of its people approved it in the console (approved_at): payout.approval_requested is sent and the people who may approve are emailed, the last approval sends payout.approved, and a rejection cancels it with failure_code rejected and sends payout.failed and payout.rejected.",
                 "consumes": [
                     "application/json"
                 ],

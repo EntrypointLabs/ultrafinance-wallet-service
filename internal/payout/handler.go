@@ -201,7 +201,7 @@ func (h *Handler) serviceSavePolicy(c *gin.Context) {
 
 // serviceApprove handles POST /internal/v1/apps/{app_id}/payouts/{id}/approve.
 // @Summary Approve a payout that waits for approval (service)
-// @Description For the vendoring console. Records the approval of the console user in decided_by, once; when as many people approved as the payout needs it is sent like any other. The person who asked for the payout cannot approve it (409 own_request). Approving again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+// @Description For the vendoring console. Records the approval of the console user in decided_by, once; when as many people approved as the payout needs it is sent like any other, the payout.approved webhook goes out and the person who asked is emailed. The person who asked for the payout cannot approve it (409 own_request). Approving again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
 // @Tags internal
 // @Accept json
 // @Produce json
@@ -226,7 +226,7 @@ func (h *Handler) serviceApprove(c *gin.Context) {
 
 // serviceReject handles POST /internal/v1/apps/{app_id}/payouts/{id}/reject.
 // @Summary Reject a payout that waits for approval (service)
-// @Description For the vendoring console. Records the rejection of the console user in decided_by, cancels the payout with failure_code rejected, gives the held amount back and sends payout.failed. The person who asked for the payout may reject it. Rejecting again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
+// @Description For the vendoring console. Records the rejection of the console user in decided_by, cancels the payout with failure_code rejected, gives the held amount back, sends payout.failed and payout.rejected and emails the person who asked. The person who asked for the payout may reject it. Rejecting again returns the payout as it is; a payout that does not wait for approval answers 409. Audited as that console user. Needs a token from the vendoring service (VENDORING_ISSUER) with wallet:read and wallet:write.
 // @Tags internal
 // @Accept json
 // @Produce json
@@ -411,7 +411,7 @@ func (h *Handler) serviceRemoveDestination(c *gin.Context) {
 
 // createPayout handles POST /v1/payouts.
 // @Summary Create a payout
-// @Description Pays the business out of its treasury or fee revenue to one of its destinations. The amount and fee are held at once; the payout is sent from the till within its limit, otherwise from the reserve after the signers approve. When the business's approval policy covers the amount, approvals_required is above 0 and the payout waits as requested until that many of its people approved it in the console (approved_at); a rejection cancels it with failure_code rejected and sends payout.failed.
+// @Description Pays the business out of its treasury or fee revenue to one of its destinations. The amount and fee are held at once; the payout is sent from the till within its limit, otherwise from the reserve after the signers approve. When the business's approval policy covers the amount, approvals_required is above 0 and the payout waits as requested until that many of its people approved it in the console (approved_at): payout.approval_requested is sent and the people who may approve are emailed, the last approval sends payout.approved, and a rejection cancels it with failure_code rejected and sends payout.failed and payout.rejected.
 // @Tags payouts
 // @Accept json
 // @Produce json
