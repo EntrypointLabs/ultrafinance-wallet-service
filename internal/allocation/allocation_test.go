@@ -636,7 +636,7 @@ func TestShortTreasuryIsCheckedAgain(t *testing.T) {
 		return movement.Caller{AppID: e.app.AppID, Actor: audit.Actor{Type: audit.ActorAPIKey, ID: "k"}}, nil
 	}
 	key := kitkey.Row{AppID: e.app.AppID, Kind: kitkey.KindSecret, KeyID: "uf_sk_live_abcdefghijklmnop", Scopes: []string{kitkey.ScopeAllocationsWrite}}
-	allocation.Module(e.svc, caller, middleware.Idempotency(time.Hour))(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key}))})
+	allocation.Module(e.svc, caller, middleware.Idempotency(time.Hour))(deps, httpapi.Routes{API: r.Group("/v1", apikey.Attach(apikey.KeyCaller{Key: key})), Internal: r.Group("/internal/v1")})
 	send := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/customers/"+e.customer.ID.String()+"/allocations", strings.NewReader(`{"amount":"2000000"}`))
 		req.Header.Set("Content-Type", "application/json")
