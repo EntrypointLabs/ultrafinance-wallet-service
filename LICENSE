@@ -1,0 +1,31 @@
+UltraFinance Proprietary License
+
+Copyright (c) 2026 EntrypointLabs. All rights reserved.
+
+This software, including its source code, documentation, designs and every
+other file in this repository (the "Software"), is the property of
+EntrypointLabs and is part of UltraFinance, a commercial product.
+
+No license is granted. Without prior written permission from EntrypointLabs,
+you may not:
+
+  1. use, copy, modify, merge, publish, distribute, sublicense or sell the
+     Software, in whole or in part;
+  2. build, train or offer any product or service from the Software, or from
+     work derived from it; or
+  3. remove or change this notice.
+
+Being able to see the Software, for example in a public repository, during an
+evaluation or as part of a hackathon review, does not grant any of these
+rights.
+
+Parts of this repository that carry their own license file are covered by that
+file instead.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ENTRYPOINTLABS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM
+OR IN CONNECTION WITH THE SOFTWARE.
+
+For licensing enquiries, contact EntrypointLabs.
